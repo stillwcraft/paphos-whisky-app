@@ -16,6 +16,8 @@ import { SocialEventForm, type SocialEventDraft, type SocialEventUpdateDraft } f
 import { SocialAgeGate, SocialChatPanel, SocialReportsPanel, type ChatMessage, type JoinRequest, type Report } from './social/SocialPanels.tsx';
 import { SocialApi, SocialApiError } from './social/socialApi.ts';
 import { CyprusMapLoading } from './CyprusMapLoading.tsx';
+import { CyprusWeatherLayer, RAIN_STOPS } from './CyprusWeatherLayer.tsx';
+import { FORECAST_DAYS, useCyprusWeather } from './cyprusWeather.ts';
 import { cyprusMapCache, type SocialMapMarker } from './cyprusMapCache.ts';
 import { APARTMENT_LAYER_ENABLED, APARTMENTS_CYPRUS_MAP_LAYER, CYPRUS_MAP_LAYERS, DEFAULT_CYPRUS_MAP_LAYER, socialEventMapLayer, type CyprusMapLayer } from './cyprusMapLayers.ts';
 
@@ -433,6 +435,22 @@ export function CyprusEventsMap({
   const [events, setEvents] = useState<PositionedEvent[]>(() => cyprusMapCache.getEvents(i18n.language)?.items ?? []);
   const [now, setNow] = useState(() => Date.now());
   const [globalRange, setGlobalRange] = useState(GLOBAL_RANGE_MAX);
+  const [weatherOn, setWeatherOn] = useState(false);
+  const [weatherWind, setWeatherWind] = useState(true);
+  const [weatherRain, setWeatherRain] = useState(true);
+  const [weatherHour, setWeatherHour] = useState(() => Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Nicosia', hour: '2-digit', hourCycle: 'h23' }).format(new Date())));
+  const [weatherPlaying, setWeatherPlaying] = useState(false);
+  const weather = useCyprusWeather(weatherOn);
+  const weatherDay = globalRange === GLOBAL_RANGE_MAX ? 0 : globalRange;
+  const weatherInRange = weatherDay < FORECAST_DAYS;
+  const weatherIndex = weather.data && weatherInRange ? weatherDay * 24 + weatherHour : null;
+  const weatherDateLabel = useMemo(() => new Date(`${rangeEndDate(now, weatherDay)}T12:00:00Z`)
+    .toLocaleDateString(i18n.language, { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' }), [now, weatherDay, i18n.language]);
+  useEffect(() => {
+    if (!weatherOn || !weatherPlaying || weatherIndex === null) return;
+    const timer = window.setInterval(() => setWeatherHour((hour) => (hour + 1) % 24), 700);
+    return () => window.clearInterval(timer);
+  }, [weatherOn, weatherPlaying, weatherIndex]);
   const [activeLayer, setActiveLayer] = useState(DEFAULT_CYPRUS_MAP_LAYER);
   const isApartmentLayer = activeLayer.id === APARTMENTS_CYPRUS_MAP_LAYER.id;
   const [socialEvents, setSocialEvents] = useState<SocialMapMarker[]>(() => cyprusMapCache.getMarkers(userId) ?? []);
@@ -867,14 +885,68 @@ export function CyprusEventsMap({
           onCatalogClick={(event) => { setSelected(event); setSelectedSocialId(null); setPanel(null); }}
           onSocialClick={openSocialEvent}
         />
+        {weatherOn && weather.data && weatherIndex !== null && (
+          <CyprusWeatherLayer data={weather.data} hour={weatherIndex} wind={weatherWind} rain={weatherRain} />
+        )}
       </BaseMap>
       {(mapLoading || detailLoading) && <CyprusMapLoading className="absolute inset-0 z-[1300]" />}
+      {weatherOn && !mapLoading && !panel && !activeSelected && !selectedSocial && (
+        <div className="pointer-events-auto absolute inset-x-4 bottom-[calc(7.25rem+env(safe-area-inset-bottom))] z-[1000] mr-16 rounded-xl border border-[#C5A059]/40 bg-[#141417]/95 px-3 py-2 text-xs text-slate-200 shadow-lg backdrop-blur-md">
+          <div className="flex items-center justify-between gap-2">
+            <p role="status" className="min-w-0 truncate font-medium text-[#D9BD82]">
+              {t('cyprus_map.weather')}: {globalRange === GLOBAL_RANGE_MAX ? t('cyprus_map.weather_now') : weatherDateLabel}
+              {weatherIndex !== null && ` · ${String(weatherHour).padStart(2, '0')}:00`}
+            </p>
+            <div className="flex shrink-0 items-center gap-1">
+              <button type="button" aria-pressed={weatherRain} onClick={() => setWeatherRain((v) => !v)}
+                className={`min-h-8 rounded-lg border px-2 ${weatherRain ? 'border-[#C5A059] bg-[#C5A059]/20 text-[#D9BD82]' : 'border-[#6E6D6A] text-slate-400'}`}>
+                {t('cyprus_map.weather_rain')}
+              </button>
+              <button type="button" aria-pressed={weatherWind} onClick={() => setWeatherWind((v) => !v)}
+                className={`min-h-8 rounded-lg border px-2 ${weatherWind ? 'border-[#C5A059] bg-[#C5A059]/20 text-[#D9BD82]' : 'border-[#6E6D6A] text-slate-400'}`}>
+                {t('cyprus_map.weather_wind')}
+              </button>
+            </div>
+          </div>
+          {weather.loading && <p className="mt-1 text-slate-400">{t('cyprus_map.weather_loading')}</p>}
+          {weather.failed && <p role="alert" className="mt-1 text-red-300">{t('cyprus_map.weather_error')}</p>}
+          {weather.data && !weatherInRange && (
+            <p className="mt-1 text-slate-400">{t('cyprus_map.weather_out_of_range', { count: FORECAST_DAYS })}</p>
+          )}
+          {weatherIndex !== null && (
+            <>
+              <div className="mt-1 flex items-center gap-2">
+                <button type="button" aria-label={t(weatherPlaying ? 'cyprus_map.weather_pause' : 'cyprus_map.weather_play')}
+                  onClick={() => setWeatherPlaying((v) => !v)}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#C5A059]/50 text-[#C5A059]">
+                  <svg aria-hidden="true" className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24">
+                    {weatherPlaying ? <path d="M7 5h4v14H7zM13 5h4v14h-4z" /> : <path d="M8 5v14l11-7z" />}
+                  </svg>
+                </button>
+                <input type="range" min={0} max={23} step={1} value={weatherHour}
+                  aria-label={t('cyprus_map.weather_hour')}
+                  aria-valuetext={`${String(weatherHour).padStart(2, '0')}:00`}
+                  onChange={(event) => { setWeatherPlaying(false); setWeatherHour(Number(event.target.value)); }}
+                  className="h-6 min-w-0 flex-1 accent-[#C5A059]" />
+              </div>
+              {weatherRain && (
+                <div className="mt-1 flex items-center gap-2 text-[10px] text-slate-400">
+                  <span>{t('cyprus_map.weather_legend')}</span>
+                  <span aria-hidden="true" className="h-1.5 flex-1 rounded-full"
+                    style={{ background: `linear-gradient(to right, ${RAIN_STOPS.slice(1).map(([, r, g, b]) => `rgb(${r},${g},${b})`).join(',')})` }} />
+                  <span>0.5 → 10+ mm/h</span>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
       {!mapLoading && !panel && !activeSelected && !selectedSocial && (
         <div className="pointer-events-none absolute inset-x-4 bottom-[calc(2rem+env(safe-area-inset-bottom))] z-[1000] flex items-end gap-3">
-          {activeLayer.showGlobalRange ? <div className="min-w-0 flex-1 rounded-xl border border-[#C5A059]/40 bg-[#141417]/95 px-3 py-1.5 shadow-lg backdrop-blur-md">
+          {(activeLayer.showGlobalRange || weatherOn) ? <div className="min-w-0 flex-1 rounded-xl border border-[#C5A059]/40 bg-[#141417]/95 px-3 py-1.5 shadow-lg backdrop-blur-md">
             <label htmlFor="global-events-range" className="block truncate text-[11px] font-medium text-[#D9BD82]">
-              {t('cyprus_map.global_range')}: {globalRange === GLOBAL_RANGE_MAX
-                ? t('cyprus_map.all_available') : globalRange === 0
+              {t(activeLayer.showGlobalRange ? 'cyprus_map.global_range' : 'cyprus_map.weather')}: {globalRange === GLOBAL_RANGE_MAX
+                ? t(activeLayer.showGlobalRange ? 'cyprus_map.all_available' : 'cyprus_map.weather_now') : globalRange === 0
                   ? t('cyprus_map.today') : t('cyprus_map.days_ahead', { count: globalRange + 1 })}
             </label>
             <div className="relative h-6">
@@ -907,6 +979,19 @@ export function CyprusEventsMap({
               setSocialDetail(null);
               setDetailLoading(false);
             }} />
+            <button
+              type="button"
+              aria-label={t('cyprus_map.weather')}
+              title={t('cyprus_map.weather')}
+              aria-pressed={weatherOn}
+              onClick={() => setWeatherOn((current) => { if (current) setWeatherPlaying(false); return !current; })}
+              className={`pointer-events-auto flex h-12 w-12 items-center justify-center rounded-xl border border-[#C5A059]/50 bg-[#141417]/90 text-[#C5A059] shadow-lg backdrop-blur-md transition-colors hover:border-[#C5A059] active:bg-[#C5A059]/20 ${weatherOn ? 'ring-2 ring-[#C5A059]/50' : ''}`}
+            >
+              <svg aria-hidden="true" className="h-6 w-6" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24">
+                <path d="M7 15a4 4 0 1 1 .9-7.9A5.5 5.5 0 0 1 18.5 9 3.5 3.5 0 0 1 18 15Z" />
+                <path d="m9 18-1 2m5-2-1 2m5-2-1 2" />
+              </svg>
+            </button>
             <button
               type="button"
               aria-label={t('cyprus_map.my_location')}
