@@ -246,6 +246,7 @@ export function CyprusWeatherLayer({ frame, layers }: Params) {
     const buildLandMask = () => {
       maskWidth = Math.ceil(width / 2);
       const maskHeight = Math.ceil(height / 2);
+      if (maskWidth === 0 || maskHeight === 0) { landMask = new Uint8Array(0); return; }
       const canvas = document.createElement('canvas');
       canvas.width = maskWidth;
       canvas.height = maskHeight;
@@ -346,6 +347,7 @@ export function CyprusWeatherLayer({ frame, layers }: Params) {
       cancelAnimationFrame(frameId);
       frameId = 0;
       resize();
+      if (width === 0 || height === 0) return; // map hidden or being torn down
       place();
       for (const flow of flows) flow.clear();
       buildLandMask();

@@ -124,7 +124,15 @@ function WeatherViewOffset({ active }: { active: boolean }) {
     if (!active) return;
     const shift = Math.round(map.getSize().y * 0.12);
     map.panBy([0, shift], { animate: false });
-    return () => { map.panBy([0, -shift], { animate: false }); };
+    // When the whole map unmounts (tab switch) Leaflet has already torn it down; panning then throws.
+    let removed = false;
+    const onUnload = () => { removed = true; };
+    map.on('unload', onUnload);
+    return () => {
+      map.off('unload', onUnload);
+      if (removed) return;
+      try { map.panBy([0, -shift], { animate: false }); } catch { /* map already removed */ }
+    };
   }, [active, map]);
   return null;
 }
