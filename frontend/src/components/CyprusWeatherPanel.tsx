@@ -1,11 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
-import type { LatLng } from 'leaflet';
-import { CircleMarker } from 'react-leaflet';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { RAIN_STOPS } from './CyprusWeatherLayer.tsx';
 import {
-  addDays, FORECAST_DAYS, hourKey, nicosiaNow, sampleField, useWeatherFrame, useWeatherSources,
-  type WeatherFrame, type WeatherLayerId,
+  addDays, FORECAST_DAYS, hourKey, nicosiaNow, useWeatherFrame, useWeatherSources, type WeatherLayerId,
 } from './cyprusWeather.ts';
 
 const CHIP_WIDTH = 52;
@@ -23,11 +20,10 @@ export function useWeatherController(active: boolean, now: number) {
   const [day, setDay] = useState(0);
   const [hour, setHour] = useState(() => nicosiaNow(Date.now()).hour);
   const [playing, setPlaying] = useState(false);
-  const [probe, setProbe] = useState<LatLng | null>(null);
   const sources = useWeatherSources(active, layers);
   const today = nicosiaNow(now).date;
   const date = addDays(today, day);
-  const frame = useWeatherFrame(sources.forecast.data, sources.marine.data, sources.air.data, sources.cities.data, hourKey(date, hour));
+  const frame = useWeatherFrame(sources.forecast.data, sources.marine.data, sources.air.data, sources.cities.data, sources.seaPoints.data, hourKey(date, hour));
 
   useEffect(() => {
     if (!active || !playing) return;
@@ -43,7 +39,7 @@ export function useWeatherController(active: boolean, now: number) {
     setDay(Math.min(FORECAST_DAYS - 1, Math.max(0, next)));
   }, []);
 
-  return { layers, toggle, day, changeDay, date, hour, setHour, playing, setPlaying, probe, setProbe, sources, frame };
+  return { layers, toggle, day, changeDay, date, hour, setHour, playing, setPlaying, sources, frame };
 }
 
 function Icon({ id }: { id: WeatherLayerId }) {
@@ -66,6 +62,28 @@ function DateStrip({ day, today, lang, onChange }: { day: number; today: string;
   const { t } = useTranslation();
   const [dragging, setDragging] = useState(false);
   const drag = useRef<{ x: number; moved: boolean } | null>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(5);
+  const [offset, setOffset] = useState(0);
+  useLayoutEffect(() => {
+    const node = stripRef.current;
+    if (!node) return;
+    const measure = () => setVisible(Math.max(2, Math.floor(node.clientWidth / CHIP_WIDTH)));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  // The strip stays put while the selection moves inside the visible window; it only scrolls once the
+  // selected date reaches the right-most visible chip (or goes back past the left edge).
+  useEffect(() => {
+    setOffset((current) => {
+      let next = current;
+      if (day < current) next = day;
+      else if (day >= current + visible - 1) next = day - 1;
+      return Math.min(Math.max(0, FORECAST_DAYS - visible), Math.max(0, next));
+    });
+  }, [day, visible]);
   const days = useMemo(() => Array.from({ length: FORECAST_DAYS }, (_, index) => {
     const date = new Date(`${addDays(today, index)}T12:00:00Z`);
     return {
@@ -96,6 +114,7 @@ function DateStrip({ day, today, lang, onChange }: { day: number; today: string;
 
   return (
     <div
+      ref={stripRef}
       role="group"
       tabIndex={0}
       aria-label={t('cyprus_map.weather_date')}
@@ -105,12 +124,12 @@ function DateStrip({ day, today, lang, onChange }: { day: number; today: string;
       onPointerMove={onPointerMove}
       onPointerUp={onPointerEnd}
       onPointerCancel={onPointerEnd}
-      style={{ touchAction: 'pan-y', maskImage: 'linear-gradient(to right, transparent, #000 18%, #000 82%, transparent)', WebkitMaskImage: 'linear-gradient(to right, transparent, #000 18%, #000 82%, transparent)' }}
+      style={{ touchAction: 'pan-y', maskImage: 'linear-gradient(to right, #000 82%, transparent)', WebkitMaskImage: 'linear-gradient(to right, #000 82%, transparent)' }}
       className="relative h-12 select-none overflow-hidden rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[#C5A059]/60"
     >
       <div
-        className="absolute left-1/2 top-0 flex h-full"
-        style={{ transform: `translateX(${-(day + 0.5) * CHIP_WIDTH}px)`, transition: dragging ? 'none' : 'transform 0.2s ease-out' }}
+        className="absolute left-0 top-0 flex h-full"
+        style={{ transform: `translateX(${-offset * CHIP_WIDTH}px)`, transition: dragging ? 'none' : 'transform 0.2s ease-out' }}
       >
         {days.map((item, index) => (
           <button
@@ -136,11 +155,11 @@ function DateStrip({ day, today, lang, onChange }: { day: number; today: string;
 
 export function WeatherPanel({ controller, lang }: { controller: WeatherController; lang: string }) {
   const { t } = useTranslation();
-  const { layers, toggle, day, changeDay, hour, setHour, playing, setPlaying, probe, sources, frame } = controller;
+  const { layers, toggle, day, changeDay, hour, setHour, playing, setPlaying, sources, frame } = controller;
   const today = nicosiaNow(Date.now()).date;
 
-  const loading = sources.forecast.loading || sources.marine.loading || sources.air.loading || sources.cities.loading;
-  const failed = sources.forecast.failed || sources.marine.failed || sources.air.failed || sources.cities.failed;
+  const loading = sources.forecast.loading || sources.marine.loading || sources.air.loading || sources.cities.loading || sources.seaPoints.loading;
+  const failed = sources.forecast.failed || sources.marine.failed || sources.air.failed || sources.cities.failed || sources.seaPoints.failed;
   const missing = WEATHER_LAYER_IDS.filter((id) => {
     if (!layers[id] || id === 'events') return false;
     if (id === 'waves') return sources.marine.data !== null && !hasData(frame.wave);
@@ -200,45 +219,14 @@ export function WeatherPanel({ controller, lang }: { controller: WeatherControll
             <span>0.5 → 10+ {t('cyprus_map.weather_unit_mmh')}</span>
           </div>
         )}
-        <p role="status" className="mt-1 min-h-4 text-[11px] text-slate-400">
-          {failed ? <span className="text-red-300">{t('cyprus_map.weather_error')}</span>
-            : loading ? t('cyprus_map.weather_loading')
-              : missing.length > 0 ? t('cyprus_map.weather_no_data', { layers: missing.map((id) => t(`cyprus_map.weather_layer_${id}`)).join(', ') })
-                : probe ? <ProbeReadout frame={frame} layers={layers} point={probe} />
-                  : t('cyprus_map.weather_probe_hint')}
-        </p>
+        {(failed || loading || missing.length > 0) && (
+          <p role="status" className={`mt-1 text-[11px] ${failed ? 'text-red-300' : 'text-slate-400'}`}>
+            {failed ? t('cyprus_map.weather_error')
+              : loading ? t('cyprus_map.weather_loading')
+                : t('cyprus_map.weather_no_data', { layers: missing.map((id) => t(`cyprus_map.weather_layer_${id}`)).join(', ') })}
+          </p>
+        )}
       </div>
     </div>
-  );
-}
-
-function ProbeReadout({ frame, layers, point }: { frame: WeatherFrame; layers: Record<WeatherLayerId, boolean>; point: LatLng }) {
-  const { t } = useTranslation();
-  const at = (arr: Float32Array | null) => arr ? sampleField(arr, point.lat, point.lng) : Number.NaN;
-  const parts: string[] = [];
-  const temp = at(frame.temp);
-  if (layers.temp && temp === temp) parts.push(`${Math.round(temp)}°C`);
-  const u = at(frame.u);
-  const v = at(frame.v);
-  if (layers.wind && u === u && v === v) parts.push(`${Math.round(Math.hypot(u, v))} ${t('cyprus_map.weather_unit_ms')}`);
-  const rain = at(frame.precip);
-  if (layers.rain && rain === rain) parts.push(`${rain.toFixed(1)} ${t('cyprus_map.weather_unit_mmh')}`);
-  const wave = at(frame.wave);
-  if (layers.waves && wave === wave) parts.push(`${wave.toFixed(1)} ${t('cyprus_map.weather_unit_m')}`);
-  const dust = at(frame.dust);
-  if (layers.dust && dust === dust) parts.push(`${Math.round(dust)} µg/m³`);
-  return <span className="text-slate-200">{parts.length > 0 ? parts.join(' · ') : t('cyprus_map.weather_probe_empty')}</span>;
-}
-
-export function WeatherProbeMarker({ point }: { point: LatLng | null }) {
-  if (!point) return null;
-  return (
-    <CircleMarker
-      center={point}
-      radius={6}
-      interactive={false}
-      pane="markerPane"
-      pathOptions={{ color: '#141417', weight: 2, fillColor: '#F4D79B', fillOpacity: 1 }}
-    />
   );
 }

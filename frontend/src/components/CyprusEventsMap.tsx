@@ -18,7 +18,8 @@ import { SocialApi, SocialApiError } from './social/socialApi.ts';
 import { CyprusMapLoading } from './CyprusMapLoading.tsx';
 import { CyprusWeatherLayer } from './CyprusWeatherLayer.tsx';
 import { CityTemperatures } from './CyprusCityTemperatures.tsx';
-import { WeatherPanel, WeatherProbeMarker, useWeatherController } from './CyprusWeatherPanel.tsx';
+import { SeaWaveHeights } from './CyprusSeaWaves.tsx';
+import { WeatherPanel, useWeatherController } from './CyprusWeatherPanel.tsx';
 import { cyprusMapCache, type SocialMapMarker } from './cyprusMapCache.ts';
 import { APARTMENT_LAYER_ENABLED, APARTMENTS_CYPRUS_MAP_LAYER, CYPRUS_MAP_LAYERS, DEFAULT_CYPRUS_MAP_LAYER, WEATHER_CYPRUS_MAP_LAYER, socialEventMapLayer, type CyprusMapLayer } from './cyprusMapLayers.ts';
 
@@ -184,7 +185,7 @@ function MapLayersControl({ layer, onChange }: {
         <fieldset
           ref={optionsRef}
           id="cyprus-map-layers"
-          className="pointer-events-auto absolute bottom-full right-0 mb-3 w-[min(18rem,calc(100vw-2rem))] rounded-xl border border-[#C5A059]/50 bg-[#141417]/95 p-3 text-sm text-[#F4F4F5] shadow-xl backdrop-blur-md"
+          className="pointer-events-auto absolute right-0 top-full mt-3 w-[min(18rem,calc(100vw-2rem))] rounded-xl border border-[#C5A059]/50 bg-[#141417]/95 p-3 text-sm text-[#F4F4F5] shadow-xl backdrop-blur-md"
         >
           <legend className="sr-only">{t('cyprus_map.layers')}</legend>
           <p aria-hidden="true" className="mb-2 font-medium text-[#D9BD82]">{t('cyprus_map.layers')}</p>
@@ -892,9 +893,9 @@ export function CyprusEventsMap({
         />
         {isWeatherLayer && (
           <>
-            <CyprusWeatherLayer frame={weather.frame} layers={weather.layers} onProbe={weather.setProbe} />
-            <WeatherProbeMarker point={weather.probe} />
+            <CyprusWeatherLayer frame={weather.frame} layers={weather.layers} />
             {weather.layers.temp && <CityTemperatures frame={weather.frame} />}
+            {weather.layers.waves && <SeaWaveHeights frame={weather.frame} />}
           </>
         )}
       </BaseMap>
@@ -928,43 +929,45 @@ export function CyprusEventsMap({
               />
             </div>
           </div> : <div className="flex-1" />}
-          <div className="flex shrink-0 flex-col gap-3">
-            <MapLayersControl layer={activeLayer} onChange={(layer) => {
-              ++detailRequestId.current;
-              setActiveLayer(layer);
-              setSelected(null);
-              setSelectedSocialId(null);
-              setSocialDetail(null);
-              setDetailLoading(false);
-            }} />
-            <button
-              type="button"
-              aria-label={t('cyprus_map.my_location')}
-              title={t('cyprus_map.my_location')}
-              aria-busy={locating}
-              disabled={locating}
-              onClick={centerOnUser}
-              className="pointer-events-auto flex h-12 w-12 items-center justify-center rounded-xl border border-[#C5A059]/50 bg-[#141417]/90 text-[#C5A059] shadow-lg backdrop-blur-md transition-colors hover:border-[#C5A059] active:bg-[#C5A059]/20 disabled:opacity-50"
-            >
-              <svg aria-hidden="true" className="h-6 w-6" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.8" viewBox="0 0 24 24">
-                <circle cx="12" cy="12" r="7" />
-                <circle cx="12" cy="12" r="2" fill="currentColor" stroke="none" />
-                <path d="M12 2v3m0 14v3M2 12h3m14 0h3" />
-              </svg>
-            </button>
-            {!isWeatherLayer && (!isApartmentLayer || isAdmin) && <button
-              type="button"
-              aria-label={t(isApartmentLayer ? 'social.create_listing' : 'social.create')}
-              title={t(isApartmentLayer ? 'social.create_listing' : 'social.create')}
-              disabled={busy}
-              onClick={openCreate}
-              className="pointer-events-auto flex h-12 w-12 items-center justify-center rounded-xl border border-[#C5A059]/50 bg-[#141417]/90 text-[#C5A059] shadow-lg backdrop-blur-md transition-colors hover:border-[#C5A059] active:bg-[#C5A059]/20 disabled:opacity-50"
-            >
-              <svg aria-hidden="true" className="h-6 w-6" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="2" viewBox="0 0 24 24">
-                <path d="M12 5v14M5 12h14" />
-              </svg>
-            </button>}
-          </div>
+        </div>
+      )}
+      {!mapLoading && !panel && !activeSelected && !selectedSocial && (
+        <div className="pointer-events-none absolute right-4 top-[calc(2.25rem+env(safe-area-inset-top))] z-[1000] flex flex-col gap-3">
+          <button
+            type="button"
+            aria-label={t('cyprus_map.my_location')}
+            title={t('cyprus_map.my_location')}
+            aria-busy={locating}
+            disabled={locating}
+            onClick={centerOnUser}
+            className="pointer-events-auto flex h-12 w-12 items-center justify-center rounded-xl border border-[#C5A059]/50 bg-[#141417]/90 text-[#C5A059] shadow-lg backdrop-blur-md transition-colors hover:border-[#C5A059] active:bg-[#C5A059]/20 disabled:opacity-50"
+          >
+            <svg aria-hidden="true" className="h-6 w-6" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.8" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="7" />
+              <circle cx="12" cy="12" r="2" fill="currentColor" stroke="none" />
+              <path d="M12 2v3m0 14v3M2 12h3m14 0h3" />
+            </svg>
+          </button>
+          <MapLayersControl layer={activeLayer} onChange={(layer) => {
+            ++detailRequestId.current;
+            setActiveLayer(layer);
+            setSelected(null);
+            setSelectedSocialId(null);
+            setSocialDetail(null);
+            setDetailLoading(false);
+          }} />
+          {!isWeatherLayer && (!isApartmentLayer || isAdmin) && <button
+            type="button"
+            aria-label={t(isApartmentLayer ? 'social.create_listing' : 'social.create')}
+            title={t(isApartmentLayer ? 'social.create_listing' : 'social.create')}
+            disabled={busy}
+            onClick={openCreate}
+            className="pointer-events-auto flex h-12 w-12 items-center justify-center rounded-xl border border-[#C5A059]/50 bg-[#141417]/90 text-[#C5A059] shadow-lg backdrop-blur-md transition-colors hover:border-[#C5A059] active:bg-[#C5A059]/20 disabled:opacity-50"
+          >
+            <svg aria-hidden="true" className="h-6 w-6" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="2" viewBox="0 0 24 24">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </button>}
         </div>
       )}
       {error && <p role="alert" className="absolute bottom-16 left-4 right-4 z-[1000] rounded-xl bg-[#141417]/95 p-3 text-sm text-red-300">{error}</p>}

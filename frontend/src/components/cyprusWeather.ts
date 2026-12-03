@@ -22,24 +22,25 @@ export type Dataset<K extends string> = {
   times: string[];
   fields: Record<K, Float32Array[]>;
 };
-export type Forecast = Dataset<'u' | 'v' | 'precip' | 'temp'>;
+export type Forecast = Dataset<'u' | 'v' | 'precip'>;
 export type Marine = Dataset<'wave' | 'wu' | 'wv'>;
 export type Cities = Dataset<'temp'>;
-export type Air = Dataset<'dust' | 'pm25'>;
+export type SeaPoints = Dataset<'wave'>;
+export type Air = Dataset<'dust'>;
 
 export type WeatherFrame = {
   u: Float32Array | null;
   v: Float32Array | null;
   precip: Float32Array | null;
-  temp: Float32Array | null;
   wave: Float32Array | null;
   /** Unit vector of the direction waves travel towards (east, north). */
   wu: Float32Array | null;
   wv: Float32Array | null;
   /** Temperature per entry of CITIES. */
   cityTemp: Float32Array | null;
+  /** Wave height (m) per entry of SEA_POINTS. */
+  seaWave: Float32Array | null;
   dust: Float32Array | null;
-  pm25: Float32Array | null;
 };
 
 const gridLat = (row: number) => LAT_MIN + ((LAT_MAX - LAT_MIN) * row) / (LAT_STEPS - 1);
@@ -109,13 +110,12 @@ const num = (point: Point, name: string, hour: number): number => {
 export function loadForecast(signal?: AbortSignal): Promise<Forecast> {
   return cached('forecast', async () => toDataset(
     await fetchGrid('https://api.open-meteo.com/v1/forecast',
-      ['wind_speed_10m', 'wind_direction_10m', 'precipitation', 'temperature_2m'], FORECAST_DAYS, signal),
+      ['wind_speed_10m', 'wind_direction_10m', 'precipitation'], FORECAST_DAYS, signal),
     {
       // Meteorological direction = where the wind blows FROM; convert to the flow vector (m/s).
       u: (p, h) => -num(p, 'wind_speed_10m', h) * Math.sin((num(p, 'wind_direction_10m', h) * Math.PI) / 180),
       v: (p, h) => -num(p, 'wind_speed_10m', h) * Math.cos((num(p, 'wind_direction_10m', h) * Math.PI) / 180),
       precip: (p, h) => num(p, 'precipitation', h),
-      temp: (p, h) => num(p, 'temperature_2m', h),
     },
   ));
 }
@@ -161,8 +161,35 @@ export function loadCityTemps(signal?: AbortSignal): Promise<Cities> {
 
 export function loadAir(signal?: AbortSignal): Promise<Air> {
   return cached('air', async () => toDataset(
-    await fetchGrid('https://air-quality-api.open-meteo.com/v1/air-quality', ['dust', 'pm2_5'], AIR_FORECAST_DAYS, signal),
-    { dust: (p, h) => num(p, 'dust', h), pm25: (p, h) => num(p, 'pm2_5', h) },
+    await fetchGrid('https://air-quality-api.open-meteo.com/v1/air-quality', ['dust'], AIR_FORECAST_DAYS, signal),
+    { dust: (p, h) => num(p, 'dust', h) },
+  ));
+}
+
+export type SeaPoint = { id: string; lat: number; lon: number };
+
+/** Offshore points (near the main towns and in open sea) that get a wave-height label on the map. */
+export const SEA_POINTS: readonly SeaPoint[] = [
+  { id: 'paphos', lat: 34.72, lon: 32.2 },
+  { id: 'polis', lat: 35.25, lon: 32.4 },
+  { id: 'limassol', lat: 34.55, lon: 33.03 },
+  { id: 'larnaca', lat: 34.82, lon: 33.8 },
+  { id: 'famagusta', lat: 35.15, lon: 34.15 },
+  { id: 'kyrenia', lat: 35.5, lon: 33.3 },
+  { id: 'south', lat: 34.25, lon: 33.0 },
+  { id: 'west', lat: 34.95, lon: 31.95 },
+  { id: 'north', lat: 35.85, lon: 33.35 },
+  { id: 'east', lat: 34.9, lon: 34.6 },
+  { id: 'karpasia', lat: 35.85, lon: 34.5 },
+];
+
+export function loadSeaWaves(signal?: AbortSignal): Promise<SeaPoints> {
+  return cached('sea-points', async () => toDataset(
+    await fetchGrid('https://marine-api.open-meteo.com/v1/marine', ['wave_height'], FORECAST_DAYS, signal, {
+      lats: SEA_POINTS.map((point) => point.lat.toFixed(3)),
+      lons: SEA_POINTS.map((point) => point.lon.toFixed(3)),
+    }),
+    { wave: (p, h) => num(p, 'wave_height', h) },
   ));
 }
 
@@ -190,20 +217,21 @@ function useSource<T>(enabled: boolean, load: (signal: AbortSignal) => Promise<T
 }
 
 export function useWeatherSources(active: boolean, layers: Record<WeatherLayerId, boolean>) {
-  const forecast = useSource(active && (layers.rain || layers.wind || layers.temp), loadForecast);
+  const forecast = useSource(active && (layers.rain || layers.wind), loadForecast);
   const marine = useSource(active && layers.waves, loadMarine);
   const cities = useSource(active && layers.temp, loadCityTemps);
+  const seaPoints = useSource(active && layers.waves, loadSeaWaves);
   const air = useSource(active && layers.dust, loadAir);
-  return { forecast, marine, air, cities };
+  return { forecast, marine, air, cities, seaPoints };
 }
 
 const EMPTY_FRAME: WeatherFrame = {
-  u: null, v: null, precip: null, temp: null, wave: null, wu: null, wv: null, cityTemp: null, dust: null, pm25: null,
+  u: null, v: null, precip: null, wave: null, wu: null, wv: null, cityTemp: null, seaWave: null, dust: null,
 };
 
 /** All fields for one forecast hour (`key` = local `YYYY-MM-DDTHH:00`); missing sources give null. */
 export function useWeatherFrame(
-  forecast: Forecast | null, marine: Marine | null, air: Air | null, cities: Cities | null, key: string | null,
+  forecast: Forecast | null, marine: Marine | null, air: Air | null, cities: Cities | null, seaPoints: SeaPoints | null, key: string | null,
 ): WeatherFrame {
   return useMemo(() => {
     if (!key) return EMPTY_FRAME;
@@ -211,19 +239,19 @@ export function useWeatherFrame(
     const m = marine?.index.get(key);
     const a = air?.index.get(key);
     const c = cities?.index.get(key);
+    const sp = seaPoints?.index.get(key);
     return {
       u: forecast && f !== undefined ? forecast.fields.u[f] : null,
       v: forecast && f !== undefined ? forecast.fields.v[f] : null,
       precip: forecast && f !== undefined ? forecast.fields.precip[f] : null,
-      temp: forecast && f !== undefined ? forecast.fields.temp[f] : null,
       wave: marine && m !== undefined ? marine.fields.wave[m] : null,
       wu: marine && m !== undefined ? marine.fields.wu[m] : null,
       wv: marine && m !== undefined ? marine.fields.wv[m] : null,
       cityTemp: cities && c !== undefined ? cities.fields.temp[c] : null,
+      seaWave: seaPoints && sp !== undefined ? seaPoints.fields.wave[sp] : null,
       dust: air && a !== undefined ? air.fields.dust[a] : null,
-      pm25: air && a !== undefined ? air.fields.pm25[a] : null,
     };
-  }, [forecast, marine, air, cities, key]);
+  }, [forecast, marine, air, cities, seaPoints, key]);
 }
 
 /**

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import L from 'leaflet';
-import { useMap, useMapEvents } from 'react-leaflet';
+import { useMap } from 'react-leaflet';
 import { CYPRUS_LAND_RINGS } from './cyprusLand.ts';
 import { sampleField, type WeatherFrame, type WeatherLayerId } from './cyprusWeather.ts';
 
@@ -21,7 +21,7 @@ export const TEMP_STOPS: readonly Stop[] = [ // °C, used for the city label acc
   [24, 245, 215, 80, 1], [30, 250, 150, 60, 1], [38, 235, 70, 60, 1],
 ];
 export const WAVE_STOPS: readonly Stop[] = [ // m — faint sea tint under the moving water
-  [0, 30, 160, 170, 0], [0.3, 30, 160, 170, 0.06], [1, 60, 205, 195, 0.14], [2, 120, 225, 220, 0.22], [4, 200, 245, 240, 0.32],
+  [0, 30, 160, 170, 0], [0.3, 30, 160, 170, 0.03], [1, 60, 205, 195, 0.07], [2, 120, 225, 220, 0.11], [4, 200, 245, 240, 0.16],
 ];
 export const DUST_STOPS: readonly Stop[] = [ // µg/m³
   [0, 210, 160, 80, 0], [15, 210, 160, 80, 0.15], [60, 205, 130, 55, 0.4], [200, 185, 85, 40, 0.6], [500, 150, 50, 35, 0.75],
@@ -173,12 +173,11 @@ class Flow {
 
 type Params = { frame: WeatherFrame; layers: Record<WeatherLayerId, boolean> };
 
-export function CyprusWeatherLayer({ frame, layers, onProbe }: Params & { onProbe: (latlng: L.LatLng) => void }) {
+export function CyprusWeatherLayer({ frame, layers }: Params) {
   const map = useMap();
   const paramsRef = useRef<Params>({ frame, layers });
   const refreshRef = useRef<(() => void) | null>(null);
   paramsRef.current = { frame, layers };
-  useMapEvents({ click: (event) => onProbe(event.latlng) });
 
   useEffect(() => {
     const pane = map.getPane(PANE) ?? map.createPane(PANE);
@@ -200,7 +199,7 @@ export function CyprusWeatherLayer({ frame, layers, onProbe }: Params & { onProb
 
     // Slow, soft, long strokes read as moving water; wind stays fast and white.
     const waves = new Flow(waveCanvas, {
-      maxCount: 1000, areaPerParticle: 1500, stroke: 'rgba(190,245,240,0.6)', lineWidth: 2, fade: 0.03, minLife: 90, maxLife: 180,
+      maxCount: 1000, areaPerParticle: 1500, stroke: 'rgba(160,215,215,0.28)', lineWidth: 1.5, fade: 0.04, minLife: 90, maxLife: 180,
     });
     const wind = new Flow(windCanvas, {
       maxCount: 1800, areaPerParticle: 1400, stroke: 'rgba(235,242,255,0.6)', lineWidth: 1.3, fade: 0.08, minLife: 40, maxLife: 100,
