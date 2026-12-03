@@ -32,7 +32,7 @@ const STADIA_RETRY_KEY = 'cyprus-map-stadia-retry-after';
 const STADIA_FALLBACK_EVENT = 'cyprus-map-stadia-fallback';
 const STADIA_RETRY_DELAY = 24 * 60 * 60 * 1000;
 const CYPRUS_CENTER: LatLngTuple = [34.95, 33.25];
-const CYPRUS_MAP_BOUNDS = latLngBounds([34.15, 31.8], [36.0, 34.9]);
+const CYPRUS_MAP_BOUNDS = latLngBounds([33.6, 31.8], [36.0, 34.9]);
 const CYPRUS_LOCATION_BOUNDS = latLngBounds([34.55, 32.25], [35.75, 34.65]);
 const GLOBAL_RANGE_MAX = 29;
 const cyprusDateFormatter = new Intl.DateTimeFormat('en-GB', {
@@ -115,6 +115,18 @@ type PositionedEvent = EventMarker & { latitude: number; longitude: number };
 function hasPosition(event: EventMarker): event is PositionedEvent {
   return event.latitude !== null && event.longitude !== null
     && Number.isFinite(event.latitude) && Number.isFinite(event.longitude);
+}
+
+/** On the weather layer the widget covers the bottom of the map, so shift the view to lift the island above it. */
+function WeatherViewOffset({ active }: { active: boolean }) {
+  const map = useMap();
+  useEffect(() => {
+    if (!active) return;
+    const shift = Math.round(map.getSize().y * 0.12);
+    map.panBy([0, shift], { animate: false });
+    return () => { map.panBy([0, -shift], { animate: false }); };
+  }, [active, map]);
+  return null;
 }
 
 function ResizeMap() {
@@ -891,6 +903,7 @@ export function CyprusEventsMap({
           onCatalogClick={(event) => { setSelected(event); setSelectedSocialId(null); setPanel(null); }}
           onSocialClick={openSocialEvent}
         />
+        <WeatherViewOffset active={isWeatherLayer} />
         {isWeatherLayer && (
           <>
             <CyprusWeatherLayer frame={weather.frame} layers={weather.layers} />
@@ -901,7 +914,7 @@ export function CyprusEventsMap({
       </BaseMap>
       {(mapLoading || detailLoading) && <CyprusMapLoading className="absolute inset-0 z-[1300]" />}
       {!mapLoading && !panel && !activeSelected && !selectedSocial && (
-        <div className="pointer-events-none absolute inset-x-4 bottom-[calc(2rem+env(safe-area-inset-bottom))] z-[1000] flex items-end gap-3">
+        <div className={`pointer-events-none absolute inset-x-4 z-[1000] flex items-end gap-3 ${isWeatherLayer ? 'bottom-[calc(0.75rem+env(safe-area-inset-bottom))]' : 'bottom-[calc(2rem+env(safe-area-inset-bottom))]'}`}>
           {isWeatherLayer ? <WeatherPanel controller={weather} lang={i18n.language} /> : activeLayer.showGlobalRange ? <div className="min-w-0 flex-1 rounded-xl border border-[#C5A059]/40 bg-[#141417]/95 px-3 py-1.5 shadow-lg backdrop-blur-md">
             <label htmlFor="global-events-range" className="block truncate text-[11px] font-medium text-[#D9BD82]">
               {t('cyprus_map.global_range')}: {globalRange === GLOBAL_RANGE_MAX
