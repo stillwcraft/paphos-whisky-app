@@ -10,6 +10,14 @@ export type CyprusMapLayer = {
 
 export const APARTMENT_LAYER_ENABLED = false;
 
+export const WEATHER_CYPRUS_MAP_LAYER: CyprusMapLayer = {
+  id: 'weather',
+  labelKey: 'cyprus_map.weather',
+  showGlobalRange: false,
+  includesCatalogEvent: () => false,
+  includesSocialEvent: () => false,
+};
+
 export const DEFAULT_CYPRUS_MAP_LAYER: CyprusMapLayer = {
   id: 'global-events',
   labelKey: 'cyprus_map.global_range',
@@ -35,6 +43,7 @@ export const APARTMENTS_CYPRUS_MAP_LAYER: CyprusMapLayer = {
 };
 
 export const CYPRUS_MAP_LAYERS: readonly CyprusMapLayer[] = [
+  WEATHER_CYPRUS_MAP_LAYER,
   DEFAULT_CYPRUS_MAP_LAYER,
   USER_MEETUPS_CYPRUS_MAP_LAYER,
   ...(APARTMENT_LAYER_ENABLED ? [APARTMENTS_CYPRUS_MAP_LAYER] : []),

@@ -1,112 +1,298 @@
 import { useEffect, useRef } from 'react';
 import L from 'leaflet';
-import { useMap } from 'react-leaflet';
-import { sampleWeather, type WeatherData, type WeatherSample } from './cyprusWeather.ts';
+import { useMap, useMapEvents } from 'react-leaflet';
+import { CYPRUS_LAND_RINGS } from './cyprusLand.ts';
+import { sampleField, type WeatherFrame, type WeatherLayerId } from './cyprusWeather.ts';
 
 const PANE = 'cyprus-weather';
-const WIND_CELL = 24; // px between wind field nodes
-const RAIN_CELL = 8; // px per rain pixel before smoothing
-const PX_PER_MS = 0.28; // particle step (px/frame) per m/s of wind
-const FADE_ALPHA = 0.08;
+const FLOW_CELL = 24; // px between flow field nodes
+const FILL_CELL = 8; // px per colour-fill pixel before smoothing
+const WIND_PX_PER_MS = 0.28; // wind particle step (px/frame) per m/s
 
-// precipitation mm/h → colour stops [mm, r, g, b, a]
-export const RAIN_STOPS: ReadonlyArray<readonly [number, number, number, number, number]> = [
-  [0, 100, 200, 255, 0],
-  [0.15, 100, 200, 255, 0],
-  [0.5, 56, 152, 255, 0.4],
-  [2, 64, 96, 240, 0.6],
-  [5, 150, 80, 230, 0.7],
-  [10, 240, 70, 200, 0.8],
+type Stop = readonly [number, number, number, number, number]; // value, r, g, b, a
+
+// Each colour layer maps a value to an RGBA stop ramp.
+export const RAIN_STOPS: readonly Stop[] = [ // mm/h
+  [0, 100, 200, 255, 0], [0.15, 100, 200, 255, 0], [0.5, 56, 152, 255, 0.4],
+  [2, 64, 96, 240, 0.6], [5, 150, 80, 230, 0.7], [10, 240, 70, 200, 0.8],
+];
+export const TEMP_STOPS: readonly Stop[] = [ // °C, used for the city label accents
+  [-5, 120, 90, 240, 1], [5, 80, 150, 250, 1], [12, 70, 205, 230, 1], [18, 110, 215, 130, 1],
+  [24, 245, 215, 80, 1], [30, 250, 150, 60, 1], [38, 235, 70, 60, 1],
+];
+export const WAVE_STOPS: readonly Stop[] = [ // m — faint sea tint under the moving water
+  [0, 30, 160, 170, 0], [0.3, 30, 160, 170, 0.06], [1, 60, 205, 195, 0.14], [2, 120, 225, 220, 0.22], [4, 200, 245, 240, 0.32],
+];
+export const DUST_STOPS: readonly Stop[] = [ // µg/m³
+  [0, 210, 160, 80, 0], [15, 210, 160, 80, 0.15], [60, 205, 130, 55, 0.4], [200, 185, 85, 40, 0.6], [500, 150, 50, 35, 0.75],
 ];
 
-function rainColor(mm: number, out: number[]) {
-  const last = RAIN_STOPS[RAIN_STOPS.length - 1];
-  if (mm >= last[0]) { out[0] = last[1]; out[1] = last[2]; out[2] = last[3]; out[3] = last[4]; return; }
-  for (let i = 1; i < RAIN_STOPS.length; i++) {
-    const hi = RAIN_STOPS[i];
-    if (mm > hi[0]) continue;
-    const lo = RAIN_STOPS[i - 1];
-    const t = (mm - lo[0]) / (hi[0] - lo[0]);
+function ramp(stops: readonly Stop[], value: number, out: number[]) {
+  const first = stops[0];
+  const last = stops[stops.length - 1];
+  if (!(value > first[0])) { out[0] = first[1]; out[1] = first[2]; out[2] = first[3]; out[3] = first[4]; return; }
+  if (value >= last[0]) { out[0] = last[1]; out[1] = last[2]; out[2] = last[3]; out[3] = last[4]; return; }
+  for (let i = 1; i < stops.length; i++) {
+    const hi = stops[i];
+    if (value > hi[0]) continue;
+    const lo = stops[i - 1];
+    const t = (value - lo[0]) / (hi[0] - lo[0]);
     for (let k = 0; k < 4; k++) out[k] = lo[k + 1] + (hi[k + 1] - lo[k + 1]) * t;
     return;
   }
 }
 
-type Params = { data: WeatherData; hour: number; wind: boolean; rain: boolean };
+export function tempColor(celsius: number): string {
+  const out = [0, 0, 0, 0];
+  ramp(TEMP_STOPS, celsius, out);
+  return `rgb(${Math.round(out[0])},${Math.round(out[1])},${Math.round(out[2])})`;
+}
 
-export function CyprusWeatherLayer({ data, hour, wind, rain }: Params) {
+/** Fills `out` with the particle velocity (px/frame, screen axes) at a point; false = no flow here. */
+type FlowSampler = (lat: number, lng: number, out: number[]) => boolean;
+
+type FlowStyle = {
+  maxCount: number;
+  areaPerParticle: number;
+  stroke: string;
+  lineWidth: number;
+  fade: number;
+  minLife: number;
+  maxLife: number;
+};
+
+/** Particle trails advected by a velocity field, drawn on their own canvas. */
+class Flow {
+  private ctx: CanvasRenderingContext2D;
+  private width = 0;
+  private height = 0;
+  private cols = 0;
+  private rows = 0;
+  private fu = new Float32Array(0);
+  private fv = new Float32Array(0);
+  private valid: number[] = [];
+  private px = new Float32Array(0);
+  private py = new Float32Array(0);
+  private age = new Int16Array(0);
+  private life = new Int16Array(0);
+  active = false;
+  /** Pixels where particles must not be drawn (e.g. land for waves). */
+  blocked: ((x: number, y: number) => boolean) | null = null;
+
+  constructor(readonly canvas: HTMLCanvasElement, private style: FlowStyle) {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('2d canvas unavailable');
+    this.ctx = ctx;
+  }
+
+  resize(width: number, height: number) {
+    if (width === this.width && height === this.height) return;
+    this.width = this.canvas.width = width;
+    this.height = this.canvas.height = height;
+    const count = Math.min(this.style.maxCount, Math.round((width * height) / this.style.areaPerParticle));
+    this.px = new Float32Array(count);
+    this.py = new Float32Array(count);
+    this.age = new Int16Array(count);
+    this.life = new Int16Array(count);
+    this.needSeed = true;
+  }
+
+  private needSeed = true;
+
+  clear() { this.ctx.clearRect(0, 0, this.width, this.height); }
+
+  /** Rebuild the velocity field for the current map view; returns false when there is no flow at all. */
+  build(map: L.Map, sampler: FlowSampler): boolean {
+    this.cols = Math.ceil(this.width / FLOW_CELL) + 1;
+    this.rows = Math.ceil(this.height / FLOW_CELL) + 1;
+    this.fu = new Float32Array(this.cols * this.rows);
+    this.fv = new Float32Array(this.cols * this.rows);
+    this.valid = [];
+    const out = [0, 0];
+    for (let y = 0; y < this.rows; y++) {
+      for (let x = 0; x < this.cols; x++) {
+        const ll = map.containerPointToLatLng([x * FLOW_CELL, y * FLOW_CELL]);
+        const i = y * this.cols + x;
+        if (sampler(ll.lat, ll.lng, out)) {
+          this.fu[i] = out[0];
+          this.fv[i] = out[1];
+          this.valid.push(i);
+        } else {
+          this.fu[i] = Number.NaN;
+        }
+      }
+    }
+    if (this.valid.length === 0) return false;
+    if (this.needSeed) {
+      for (let i = 0; i < this.px.length; i++) { this.respawn(i); this.age[i] = Math.floor(Math.random() * this.life[i]); }
+      this.needSeed = false;
+    }
+    return true;
+  }
+
+  private respawn(i: number) {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const cell = this.valid[Math.floor(Math.random() * this.valid.length)];
+      this.px[i] = ((cell % this.cols) + Math.random() - 0.5) * FLOW_CELL;
+      this.py[i] = (Math.floor(cell / this.cols) + Math.random() - 0.5) * FLOW_CELL;
+      if (!this.blocked?.(this.px[i], this.py[i])) break;
+    }
+    this.age[i] = 0;
+    this.life[i] = this.style.minLife + Math.floor(Math.random() * (this.style.maxLife - this.style.minLife));
+  }
+
+  step(fade: boolean) {
+    const { ctx, style } = this;
+    if (fade) {
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = `rgba(0,0,0,${style.fade})`;
+      ctx.fillRect(0, 0, this.width, this.height);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.lineWidth = style.lineWidth;
+    ctx.strokeStyle = style.stroke;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let i = 0; i < this.px.length; i++) {
+      const gx = Math.min(this.cols - 1, Math.max(0, Math.round(this.px[i] / FLOW_CELL)));
+      const gy = Math.min(this.rows - 1, Math.max(0, Math.round(this.py[i] / FLOW_CELL)));
+      const idx = gy * this.cols + gx;
+      const du = this.fu[idx];
+      if (du !== du) { this.respawn(i); continue; } // drifted onto land / no-data cell
+      const nx = this.px[i] + du;
+      const ny = this.py[i] + this.fv[idx];
+      ctx.moveTo(this.px[i], this.py[i]);
+      ctx.lineTo(nx, ny);
+      this.px[i] = nx;
+      this.py[i] = ny;
+      if (++this.age[i] > this.life[i] || nx < 0 || ny < 0 || nx > this.width || ny > this.height || this.blocked?.(nx, ny)) this.respawn(i);
+    }
+    ctx.stroke();
+  }
+}
+
+type Params = { frame: WeatherFrame; layers: Record<WeatherLayerId, boolean> };
+
+export function CyprusWeatherLayer({ frame, layers, onProbe }: Params & { onProbe: (latlng: L.LatLng) => void }) {
   const map = useMap();
-  const paramsRef = useRef<Params>({ data, hour, wind, rain });
+  const paramsRef = useRef<Params>({ frame, layers });
   const refreshRef = useRef<(() => void) | null>(null);
-  paramsRef.current = { data, hour, wind, rain };
+  paramsRef.current = { frame, layers };
+  useMapEvents({ click: (event) => onProbe(event.latlng) });
 
   useEffect(() => {
     const pane = map.getPane(PANE) ?? map.createPane(PANE);
     pane.style.zIndex = '410';
     pane.style.pointerEvents = 'none';
-    const rainCanvas = L.DomUtil.create('canvas', '', pane);
-    const windCanvas = L.DomUtil.create('canvas', '', pane);
-    for (const canvas of [rainCanvas, windCanvas]) {
+    const canvases = [0, 1, 2].map(() => {
+      const canvas = L.DomUtil.create('canvas', '', pane);
       canvas.style.position = 'absolute';
       canvas.style.left = '0';
       canvas.style.top = '0';
       canvas.setAttribute('aria-hidden', 'true');
-    }
-    const rainCtx = rainCanvas.getContext('2d');
-    const windCtx = windCanvas.getContext('2d');
-    if (!rainCtx || !windCtx) return;
+      return canvas;
+    });
+    const [fillCanvas, waveCanvas, windCanvas] = canvases;
+    const fillCtx = fillCanvas.getContext('2d');
+    if (!fillCtx) return;
     const low = document.createElement('canvas');
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+    // Slow, soft, long strokes read as moving water; wind stays fast and white.
+    const waves = new Flow(waveCanvas, {
+      maxCount: 1000, areaPerParticle: 1500, stroke: 'rgba(190,245,240,0.6)', lineWidth: 2, fade: 0.03, minLife: 90, maxLife: 180,
+    });
+    const wind = new Flow(windCanvas, {
+      maxCount: 1800, areaPerParticle: 1400, stroke: 'rgba(235,242,255,0.6)', lineWidth: 1.3, fade: 0.08, minLife: 40, maxLife: 100,
+    });
+    const flows = [waves, wind];
+
     let width = 0;
     let height = 0;
-    let cols = 0;
-    let rows = 0;
-    let fieldU = new Float32Array(0);
-    let fieldV = new Float32Array(0);
-    let px = new Float32Array(0);
-    let py = new Float32Array(0);
-    let age = new Int16Array(0);
-    let life = new Int16Array(0);
-    let frame = 0;
+    let frameId = 0;
     let moving = false;
-    const sample: WeatherSample = { u: 0, v: 0, precip: 0 };
     const color = [0, 0, 0, 0];
 
-    const respawn = (i: number) => {
-      px[i] = Math.random() * width;
-      py[i] = Math.random() * height;
-      age[i] = 0;
-      life[i] = 40 + Math.floor(Math.random() * 60);
+    const windSampler: FlowSampler = (lat, lng, out) => {
+      const { frame: f } = paramsRef.current;
+      if (!f.u || !f.v) return false;
+      const u = sampleField(f.u, lat, lng);
+      const v = sampleField(f.v, lat, lng);
+      out[0] = (u === u ? u : 0) * WIND_PX_PER_MS;
+      out[1] = -(v === v ? v : 0) * WIND_PX_PER_MS; // screen y grows downward
+      return true;
     };
+    const waveSampler: FlowSampler = (lat, lng, out) => {
+      const { frame: f } = paramsRef.current;
+      if (!f.wave || !f.wu || !f.wv) return false;
+      const h = sampleField(f.wave, lat, lng, 0.1);
+      const u = sampleField(f.wu, lat, lng, 0.1);
+      const v = sampleField(f.wv, lat, lng, 0.1);
+      if (h !== h || u !== u || v !== v) return false; // no marine data here
+      const norm = Math.hypot(u, v) || 1;
+      const speed = 0.55 + 0.4 * Math.min(h, 3); // taller swell moves faster
+      out[0] = (u / norm) * speed;
+      out[1] = -(v / norm) * speed;
+      return true;
+    };
+
+    // Pixel-exact land mask for the current view (half resolution); waves are kept off it.
+    let landMask = new Uint8Array(0);
+    let maskWidth = 0;
+    const isLand = (x: number, y: number) => {
+      const mx = Math.floor(x / 2);
+      const my = Math.floor(y / 2);
+      return mx >= 0 && my >= 0 && mx < maskWidth && landMask[my * maskWidth + mx] === 1;
+    };
+    const buildLandMask = () => {
+      maskWidth = Math.ceil(width / 2);
+      const maskHeight = Math.ceil(height / 2);
+      const canvas = document.createElement('canvas');
+      canvas.width = maskWidth;
+      canvas.height = maskHeight;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) { landMask = new Uint8Array(0); return; }
+      ctx.fillStyle = '#000';
+      for (const ring of CYPRUS_LAND_RINGS) {
+        ctx.beginPath();
+        for (let i = 0; i < ring.length; i += 2) {
+          const point = map.latLngToContainerPoint([ring[i + 1], ring[i]]);
+          if (i === 0) ctx.moveTo(point.x / 2, point.y / 2); else ctx.lineTo(point.x / 2, point.y / 2);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+      const data = ctx.getImageData(0, 0, maskWidth, maskHeight).data;
+      landMask = new Uint8Array(maskWidth * maskHeight);
+      for (let i = 0; i < landMask.length; i++) landMask[i] = data[i * 4 + 3] > 127 ? 1 : 0;
+    };
+    waves.blocked = isLand;
 
     const place = () => {
       const origin = map.containerPointToLayerPoint([0, 0]);
-      L.DomUtil.setPosition(rainCanvas, origin);
-      L.DomUtil.setPosition(windCanvas, origin);
+      for (const canvas of canvases) L.DomUtil.setPosition(canvas, origin);
     };
 
     const resize = () => {
       const size = map.getSize();
-      if (size.x === width && size.y === height) return;
       width = size.x;
       height = size.y;
-      rainCanvas.width = windCanvas.width = width;
-      rainCanvas.height = windCanvas.height = height;
-      const count = Math.min(1800, Math.round((width * height) / 1400));
-      px = new Float32Array(count);
-      py = new Float32Array(count);
-      age = new Int16Array(count);
-      life = new Int16Array(count);
-      for (let i = 0; i < count; i++) { respawn(i); age[i] = Math.floor(Math.random() * life[i]); }
+      fillCanvas.width = width;
+      fillCanvas.height = height;
+      for (const flow of flows) flow.resize(width, height);
     };
 
-    const drawRain = () => {
-      const { data: d, hour: h, rain: show } = paramsRef.current;
-      rainCtx.clearRect(0, 0, width, height);
-      if (!show || !d.precip[h]) return;
-      const lw = Math.ceil(width / RAIN_CELL) + 1;
-      const lh = Math.ceil(height / RAIN_CELL) + 1;
+    // Composite waves tint → dust → rain into one low-res image, then upscale smoothly.
+    const drawFill = () => {
+      const { frame: f, layers: on } = paramsRef.current;
+      fillCtx.clearRect(0, 0, width, height);
+      const stack: Array<{ arr: Float32Array; stops: readonly Stop[]; seaOnly?: boolean }> = [];
+      if (on.waves && f.wave) stack.push({ arr: f.wave, stops: WAVE_STOPS, seaOnly: true });
+      if (on.dust && f.dust) stack.push({ arr: f.dust, stops: DUST_STOPS });
+      if (on.rain && f.precip) stack.push({ arr: f.precip, stops: RAIN_STOPS });
+      if (stack.length === 0) return;
+      const lw = Math.ceil(width / FILL_CELL) + 1;
+      const lh = Math.ceil(height / FILL_CELL) + 1;
       low.width = lw;
       low.height = lh;
       const lowCtx = low.getContext('2d');
@@ -114,95 +300,77 @@ export function CyprusWeatherLayer({ data, hour, wind, rain }: Params) {
       const image = lowCtx.createImageData(lw, lh);
       for (let y = 0; y < lh; y++) {
         for (let x = 0; x < lw; x++) {
-          const ll = map.containerPointToLatLng([x * RAIN_CELL, y * RAIN_CELL]);
-          sampleWeather(d, h, ll.lat, ll.lng, sample);
-          rainColor(sample.precip, color);
+          const ll = map.containerPointToLatLng([x * FILL_CELL, y * FILL_CELL]);
+          let r = 0;
+          let g = 0;
+          let b = 0;
+          let a = 0;
+          for (const layer of stack) {
+            if (layer.seaOnly && isLand(x * FILL_CELL, y * FILL_CELL)) continue;
+            const value = sampleField(layer.arr, ll.lat, ll.lng, layer.seaOnly ? 0.1 : 0.5);
+            if (value !== value) continue;
+            ramp(layer.stops, value, color);
+            const sa = color[3];
+            if (sa <= 0.003) continue;
+            const outA = sa + a * (1 - sa);
+            r = (color[0] * sa + r * a * (1 - sa)) / outA;
+            g = (color[1] * sa + g * a * (1 - sa)) / outA;
+            b = (color[2] * sa + b * a * (1 - sa)) / outA;
+            a = outA;
+          }
           const o = (y * lw + x) * 4;
-          image.data[o] = color[0];
-          image.data[o + 1] = color[1];
-          image.data[o + 2] = color[2];
-          image.data[o + 3] = color[3] * 255;
+          image.data[o] = r;
+          image.data[o + 1] = g;
+          image.data[o + 2] = b;
+          image.data[o + 3] = a * 255;
         }
       }
       lowCtx.putImageData(image, 0, 0);
-      rainCtx.imageSmoothingEnabled = true;
-      rainCtx.imageSmoothingQuality = 'high';
-      rainCtx.drawImage(low, 0, 0, lw * RAIN_CELL, lh * RAIN_CELL);
-    };
-
-    const buildField = () => {
-      const { data: d, hour: h } = paramsRef.current;
-      cols = Math.ceil(width / WIND_CELL) + 1;
-      rows = Math.ceil(height / WIND_CELL) + 1;
-      fieldU = new Float32Array(cols * rows);
-      fieldV = new Float32Array(cols * rows);
-      for (let y = 0; y < rows; y++) {
-        for (let x = 0; x < cols; x++) {
-          const ll = map.containerPointToLatLng([x * WIND_CELL, y * WIND_CELL]);
-          sampleWeather(d, h, ll.lat, ll.lng, sample);
-          fieldU[y * cols + x] = sample.u * PX_PER_MS;
-          fieldV[y * cols + x] = -sample.v * PX_PER_MS; // screen y grows downward
-        }
-      }
-    };
-
-    const step = (fade: boolean) => {
-      if (fade) {
-        windCtx.globalCompositeOperation = 'destination-out';
-        windCtx.fillStyle = `rgba(0,0,0,${FADE_ALPHA})`;
-        windCtx.fillRect(0, 0, width, height);
-      }
-      windCtx.globalCompositeOperation = 'source-over';
-      windCtx.lineWidth = 1.3;
-      windCtx.strokeStyle = 'rgba(235,242,255,0.6)';
-      windCtx.beginPath();
-      for (let i = 0; i < px.length; i++) {
-        const gx = Math.min(cols - 1, Math.max(0, Math.round(px[i] / WIND_CELL)));
-        const gy = Math.min(rows - 1, Math.max(0, Math.round(py[i] / WIND_CELL)));
-        const idx = gy * cols + gx;
-        const nx = px[i] + fieldU[idx];
-        const ny = py[i] + fieldV[idx];
-        windCtx.moveTo(px[i], py[i]);
-        windCtx.lineTo(nx, ny);
-        px[i] = nx;
-        py[i] = ny;
-        if (++age[i] > life[i] || nx < 0 || ny < 0 || nx > width || ny > height) respawn(i);
-      }
-      windCtx.stroke();
+      fillCtx.imageSmoothingEnabled = true;
+      fillCtx.imageSmoothingQuality = 'high';
+      fillCtx.drawImage(low, 0, 0, lw * FILL_CELL, lh * FILL_CELL);
     };
 
     const loop = () => {
-      frame = 0;
-      if (moving || !paramsRef.current.wind) return;
-      step(true);
-      frame = requestAnimationFrame(loop);
+      frameId = 0;
+      if (moving) return;
+      let any = false;
+      for (const flow of flows) {
+        if (!flow.active) continue;
+        flow.step(true);
+        any = true;
+      }
+      if (any) frameId = requestAnimationFrame(loop);
     };
 
     const refresh = () => {
-      cancelAnimationFrame(frame);
-      frame = 0;
+      cancelAnimationFrame(frameId);
+      frameId = 0;
       resize();
       place();
-      windCtx.clearRect(0, 0, width, height);
-      drawRain();
-      if (!paramsRef.current.wind) return;
-      buildField();
+      for (const flow of flows) flow.clear();
+      buildLandMask();
+      drawFill();
+      const { layers: on } = paramsRef.current;
+      waves.active = on.waves && waves.build(map, waveSampler);
+      wind.active = on.wind && wind.build(map, windSampler);
+      if (!waves.active && !wind.active) return;
       if (reduceMotion) {
-        for (let i = 0; i < 40; i++) step(false);
+        for (let i = 0; i < 40; i++) for (const flow of flows) if (flow.active) flow.step(false);
       } else {
-        frame = requestAnimationFrame(loop);
+        frameId = requestAnimationFrame(loop);
       }
     };
     refreshRef.current = refresh;
 
     const hide = () => {
       moving = true;
-      cancelAnimationFrame(frame);
-      frame = 0;
-      windCtx.clearRect(0, 0, width, height);
+      cancelAnimationFrame(frameId);
+      frameId = 0;
+      for (const flow of flows) flow.clear();
     };
-    const zoomHide = () => { hide(); rainCanvas.style.visibility = 'hidden'; };
-    const show = () => { moving = false; rainCanvas.style.visibility = ''; refresh(); };
+    const zoomHide = () => { hide(); fillCanvas.style.visibility = 'hidden'; };
+    const show = () => { moving = false; fillCanvas.style.visibility = ''; refresh(); };
 
     map.on('movestart', hide);
     map.on('zoomstart', zoomHide);
@@ -213,14 +381,13 @@ export function CyprusWeatherLayer({ data, hour, wind, rain }: Params) {
       map.off('movestart', hide);
       map.off('zoomstart', zoomHide);
       map.off('moveend zoomend resize', show);
-      cancelAnimationFrame(frame);
+      cancelAnimationFrame(frameId);
       refreshRef.current = null;
-      rainCanvas.remove();
-      windCanvas.remove();
+      for (const canvas of canvases) canvas.remove();
     };
   }, [map]);
 
-  useEffect(() => { refreshRef.current?.(); }, [data, hour, wind, rain]);
+  useEffect(() => { refreshRef.current?.(); }, [frame, layers]);
 
   return null;
 }

@@ -16,10 +16,11 @@ import { SocialEventForm, type SocialEventDraft, type SocialEventUpdateDraft } f
 import { SocialAgeGate, SocialChatPanel, SocialReportsPanel, type ChatMessage, type JoinRequest, type Report } from './social/SocialPanels.tsx';
 import { SocialApi, SocialApiError } from './social/socialApi.ts';
 import { CyprusMapLoading } from './CyprusMapLoading.tsx';
-import { CyprusWeatherLayer, RAIN_STOPS } from './CyprusWeatherLayer.tsx';
-import { FORECAST_DAYS, useCyprusWeather } from './cyprusWeather.ts';
+import { CyprusWeatherLayer } from './CyprusWeatherLayer.tsx';
+import { CityTemperatures } from './CyprusCityTemperatures.tsx';
+import { WeatherPanel, WeatherProbeMarker, useWeatherController } from './CyprusWeatherPanel.tsx';
 import { cyprusMapCache, type SocialMapMarker } from './cyprusMapCache.ts';
-import { APARTMENT_LAYER_ENABLED, APARTMENTS_CYPRUS_MAP_LAYER, CYPRUS_MAP_LAYERS, DEFAULT_CYPRUS_MAP_LAYER, socialEventMapLayer, type CyprusMapLayer } from './cyprusMapLayers.ts';
+import { APARTMENT_LAYER_ENABLED, APARTMENTS_CYPRUS_MAP_LAYER, CYPRUS_MAP_LAYERS, DEFAULT_CYPRUS_MAP_LAYER, WEATHER_CYPRUS_MAP_LAYER, socialEventMapLayer, type CyprusMapLayer } from './cyprusMapLayers.ts';
 
 const API_URL = 'https://paphos-whisky-api.onrender.com';
 const CARTO_BASEMAP_KEY: string = import.meta.env.VITE_CARTO_BASEMAP_KEY?.trim() ?? '';
@@ -40,6 +41,13 @@ function cyprusDateKey(date: Date): string {
   const parts = cyprusDateFormatter.formatToParts(date);
   const part = (type: string) => parts.find((item) => item.type === type)?.value;
   return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
+// The catalog API interprets timestamps without a timezone as UTC (see helpers/eventTime.ts).
+function catalogEventDateKey(date: string): string {
+  const value = date.trim();
+  const utc = /[T ]\d/i.test(value) && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value) ? `${value}Z` : value;
+  return cyprusDateKey(new Date(utc));
 }
 
 function rangeEndDate(now: number, day: number): string {
@@ -435,23 +443,9 @@ export function CyprusEventsMap({
   const [events, setEvents] = useState<PositionedEvent[]>(() => cyprusMapCache.getEvents(i18n.language)?.items ?? []);
   const [now, setNow] = useState(() => Date.now());
   const [globalRange, setGlobalRange] = useState(GLOBAL_RANGE_MAX);
-  const [weatherOn, setWeatherOn] = useState(false);
-  const [weatherWind, setWeatherWind] = useState(true);
-  const [weatherRain, setWeatherRain] = useState(true);
-  const [weatherHour, setWeatherHour] = useState(() => Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Nicosia', hour: '2-digit', hourCycle: 'h23' }).format(new Date())));
-  const [weatherPlaying, setWeatherPlaying] = useState(false);
-  const weather = useCyprusWeather(weatherOn);
-  const weatherDay = globalRange === GLOBAL_RANGE_MAX ? 0 : globalRange;
-  const weatherInRange = weatherDay < FORECAST_DAYS;
-  const weatherIndex = weather.data && weatherInRange ? weatherDay * 24 + weatherHour : null;
-  const weatherDateLabel = useMemo(() => new Date(`${rangeEndDate(now, weatherDay)}T12:00:00Z`)
-    .toLocaleDateString(i18n.language, { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' }), [now, weatherDay, i18n.language]);
-  useEffect(() => {
-    if (!weatherOn || !weatherPlaying || weatherIndex === null) return;
-    const timer = window.setInterval(() => setWeatherHour((hour) => (hour + 1) % 24), 700);
-    return () => window.clearInterval(timer);
-  }, [weatherOn, weatherPlaying, weatherIndex]);
-  const [activeLayer, setActiveLayer] = useState(DEFAULT_CYPRUS_MAP_LAYER);
+  const [activeLayer, setActiveLayer] = useState(WEATHER_CYPRUS_MAP_LAYER);
+  const isWeatherLayer = activeLayer.id === WEATHER_CYPRUS_MAP_LAYER.id;
+  const weather = useWeatherController(isWeatherLayer, now);
   const isApartmentLayer = activeLayer.id === APARTMENTS_CYPRUS_MAP_LAYER.id;
   const [socialEvents, setSocialEvents] = useState<SocialMapMarker[]>(() => cyprusMapCache.getMarkers(userId) ?? []);
   const [socialDetail, setSocialDetail] = useState<SocialEvent | null>(null);
@@ -486,16 +480,25 @@ export function CyprusEventsMap({
   const chatCursor = useRef(0);
   const [isLoading, setIsLoading] = useState(() => cyprusMapCache.getEvents(i18n.language) === undefined);
   const [isSocialLoading, setIsSocialLoading] = useState(() => Boolean(api && cyprusMapCache.getMarkers(userId) === undefined));
-  const mapLoading = isLoading || isSocialLoading;
+  const mapLoading = !isWeatherLayer && (isLoading || isSocialLoading);
   const ageConfirmed = profile !== null && (profile.age !== null || isAdmin);
+  // On the weather layer the events toggle shows everything available on the selected forecast date.
+  const weatherEventsDate = isWeatherLayer && weather.layers.events ? weather.date : null;
   const activeSocialEvents = useMemo(() => {
     if (!api || !ageConfirmed) return [];
+    if (isWeatherLayer) {
+      if (weatherEventsDate === null) return [];
+      return socialEvents.filter((event) => new Date(event.expires_at).getTime() > now
+        && DEFAULT_CYPRUS_MAP_LAYER.includesSocialEvent(event)
+        && cyprusDateKey(new Date(event.starts_at)) <= weatherEventsDate
+        && cyprusDateKey(new Date(event.expires_at)) >= weatherEventsDate);
+    }
     const lastDay = !activeLayer.showGlobalRange || globalRange === GLOBAL_RANGE_MAX ? null : rangeEndDate(now, globalRange);
     return socialEvents.filter((event) => new Date(event.expires_at).getTime() > now
       && activeLayer.includesSocialEvent(event)
       && (event.event_type !== 'global' || lastDay === null
         || cyprusDateKey(new Date(event.starts_at)) <= lastDay));
-  }, [api, ageConfirmed, socialEvents, now, globalRange, activeLayer]);
+  }, [api, ageConfirmed, socialEvents, now, globalRange, activeLayer, isWeatherLayer, weatherEventsDate]);
   const selectedSocial = socialDetail?.id === selectedSocialId && new Date(socialDetail.expires_at).getTime() > now
     ? socialDetail : null;
   const eventFormOpen = Boolean(api && (panel === 'create' || (panel === 'edit' && selectedSocial)));
@@ -504,8 +507,10 @@ export function CyprusEventsMap({
     [events, now],
   );
   const layerCatalogEvents = useMemo(
-    () => upcomingEvents.filter(activeLayer.includesCatalogEvent),
-    [upcomingEvents, activeLayer],
+    () => isWeatherLayer
+      ? (weatherEventsDate === null ? [] : upcomingEvents.filter((event) => catalogEventDateKey(event.date) === weatherEventsDate))
+      : upcomingEvents.filter(activeLayer.includesCatalogEvent),
+    [upcomingEvents, activeLayer, isWeatherLayer, weatherEventsDate],
   );
   const activeSelected = selected && upcomingEvents.some((event) => event.id === selected.id) ? selected : null;
 
@@ -885,68 +890,21 @@ export function CyprusEventsMap({
           onCatalogClick={(event) => { setSelected(event); setSelectedSocialId(null); setPanel(null); }}
           onSocialClick={openSocialEvent}
         />
-        {weatherOn && weather.data && weatherIndex !== null && (
-          <CyprusWeatherLayer data={weather.data} hour={weatherIndex} wind={weatherWind} rain={weatherRain} />
+        {isWeatherLayer && (
+          <>
+            <CyprusWeatherLayer frame={weather.frame} layers={weather.layers} onProbe={weather.setProbe} />
+            <WeatherProbeMarker point={weather.probe} />
+            {weather.layers.temp && <CityTemperatures frame={weather.frame} />}
+          </>
         )}
       </BaseMap>
       {(mapLoading || detailLoading) && <CyprusMapLoading className="absolute inset-0 z-[1300]" />}
-      {weatherOn && !mapLoading && !panel && !activeSelected && !selectedSocial && (
-        <div className="pointer-events-auto absolute inset-x-4 bottom-[calc(7.25rem+env(safe-area-inset-bottom))] z-[1000] mr-16 rounded-xl border border-[#C5A059]/40 bg-[#141417]/95 px-3 py-2 text-xs text-slate-200 shadow-lg backdrop-blur-md">
-          <div className="flex items-center justify-between gap-2">
-            <p role="status" className="min-w-0 truncate font-medium text-[#D9BD82]">
-              {t('cyprus_map.weather')}: {globalRange === GLOBAL_RANGE_MAX ? t('cyprus_map.weather_now') : weatherDateLabel}
-              {weatherIndex !== null && ` · ${String(weatherHour).padStart(2, '0')}:00`}
-            </p>
-            <div className="flex shrink-0 items-center gap-1">
-              <button type="button" aria-pressed={weatherRain} onClick={() => setWeatherRain((v) => !v)}
-                className={`min-h-8 rounded-lg border px-2 ${weatherRain ? 'border-[#C5A059] bg-[#C5A059]/20 text-[#D9BD82]' : 'border-[#6E6D6A] text-slate-400'}`}>
-                {t('cyprus_map.weather_rain')}
-              </button>
-              <button type="button" aria-pressed={weatherWind} onClick={() => setWeatherWind((v) => !v)}
-                className={`min-h-8 rounded-lg border px-2 ${weatherWind ? 'border-[#C5A059] bg-[#C5A059]/20 text-[#D9BD82]' : 'border-[#6E6D6A] text-slate-400'}`}>
-                {t('cyprus_map.weather_wind')}
-              </button>
-            </div>
-          </div>
-          {weather.loading && <p className="mt-1 text-slate-400">{t('cyprus_map.weather_loading')}</p>}
-          {weather.failed && <p role="alert" className="mt-1 text-red-300">{t('cyprus_map.weather_error')}</p>}
-          {weather.data && !weatherInRange && (
-            <p className="mt-1 text-slate-400">{t('cyprus_map.weather_out_of_range', { count: FORECAST_DAYS })}</p>
-          )}
-          {weatherIndex !== null && (
-            <>
-              <div className="mt-1 flex items-center gap-2">
-                <button type="button" aria-label={t(weatherPlaying ? 'cyprus_map.weather_pause' : 'cyprus_map.weather_play')}
-                  onClick={() => setWeatherPlaying((v) => !v)}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#C5A059]/50 text-[#C5A059]">
-                  <svg aria-hidden="true" className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24">
-                    {weatherPlaying ? <path d="M7 5h4v14H7zM13 5h4v14h-4z" /> : <path d="M8 5v14l11-7z" />}
-                  </svg>
-                </button>
-                <input type="range" min={0} max={23} step={1} value={weatherHour}
-                  aria-label={t('cyprus_map.weather_hour')}
-                  aria-valuetext={`${String(weatherHour).padStart(2, '0')}:00`}
-                  onChange={(event) => { setWeatherPlaying(false); setWeatherHour(Number(event.target.value)); }}
-                  className="h-6 min-w-0 flex-1 accent-[#C5A059]" />
-              </div>
-              {weatherRain && (
-                <div className="mt-1 flex items-center gap-2 text-[10px] text-slate-400">
-                  <span>{t('cyprus_map.weather_legend')}</span>
-                  <span aria-hidden="true" className="h-1.5 flex-1 rounded-full"
-                    style={{ background: `linear-gradient(to right, ${RAIN_STOPS.slice(1).map(([, r, g, b]) => `rgb(${r},${g},${b})`).join(',')})` }} />
-                  <span>0.5 → 10+ mm/h</span>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      )}
       {!mapLoading && !panel && !activeSelected && !selectedSocial && (
         <div className="pointer-events-none absolute inset-x-4 bottom-[calc(2rem+env(safe-area-inset-bottom))] z-[1000] flex items-end gap-3">
-          {(activeLayer.showGlobalRange || weatherOn) ? <div className="min-w-0 flex-1 rounded-xl border border-[#C5A059]/40 bg-[#141417]/95 px-3 py-1.5 shadow-lg backdrop-blur-md">
+          {isWeatherLayer ? <WeatherPanel controller={weather} lang={i18n.language} /> : activeLayer.showGlobalRange ? <div className="min-w-0 flex-1 rounded-xl border border-[#C5A059]/40 bg-[#141417]/95 px-3 py-1.5 shadow-lg backdrop-blur-md">
             <label htmlFor="global-events-range" className="block truncate text-[11px] font-medium text-[#D9BD82]">
-              {t(activeLayer.showGlobalRange ? 'cyprus_map.global_range' : 'cyprus_map.weather')}: {globalRange === GLOBAL_RANGE_MAX
-                ? t(activeLayer.showGlobalRange ? 'cyprus_map.all_available' : 'cyprus_map.weather_now') : globalRange === 0
+              {t('cyprus_map.global_range')}: {globalRange === GLOBAL_RANGE_MAX
+                ? t('cyprus_map.all_available') : globalRange === 0
                   ? t('cyprus_map.today') : t('cyprus_map.days_ahead', { count: globalRange + 1 })}
             </label>
             <div className="relative h-6">
@@ -981,19 +939,6 @@ export function CyprusEventsMap({
             }} />
             <button
               type="button"
-              aria-label={t('cyprus_map.weather')}
-              title={t('cyprus_map.weather')}
-              aria-pressed={weatherOn}
-              onClick={() => setWeatherOn((current) => { if (current) setWeatherPlaying(false); return !current; })}
-              className={`pointer-events-auto flex h-12 w-12 items-center justify-center rounded-xl border border-[#C5A059]/50 bg-[#141417]/90 text-[#C5A059] shadow-lg backdrop-blur-md transition-colors hover:border-[#C5A059] active:bg-[#C5A059]/20 ${weatherOn ? 'ring-2 ring-[#C5A059]/50' : ''}`}
-            >
-              <svg aria-hidden="true" className="h-6 w-6" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24">
-                <path d="M7 15a4 4 0 1 1 .9-7.9A5.5 5.5 0 0 1 18.5 9 3.5 3.5 0 0 1 18 15Z" />
-                <path d="m9 18-1 2m5-2-1 2m5-2-1 2" />
-              </svg>
-            </button>
-            <button
-              type="button"
               aria-label={t('cyprus_map.my_location')}
               title={t('cyprus_map.my_location')}
               aria-busy={locating}
@@ -1007,7 +952,7 @@ export function CyprusEventsMap({
                 <path d="M12 2v3m0 14v3M2 12h3m14 0h3" />
               </svg>
             </button>
-            {(!isApartmentLayer || isAdmin) && <button
+            {!isWeatherLayer && (!isApartmentLayer || isAdmin) && <button
               type="button"
               aria-label={t(isApartmentLayer ? 'social.create_listing' : 'social.create')}
               title={t(isApartmentLayer ? 'social.create_listing' : 'social.create')}
@@ -1023,7 +968,7 @@ export function CyprusEventsMap({
         </div>
       )}
       {error && <p role="alert" className="absolute bottom-16 left-4 right-4 z-[1000] rounded-xl bg-[#141417]/95 p-3 text-sm text-red-300">{error}</p>}
-      {!error && !mapLoading && !loadFailed && !socialError
+      {!error && !mapLoading && !isWeatherLayer && !loadFailed && !socialError
         && (isApartmentLayer || (eventsResponseEmpty && socialResponseEmpty))
         && layerCatalogEvents.length === 0 && activeSocialEvents.length === 0 && (
         <p role="status" className="absolute bottom-16 left-4 right-4 z-[1000] rounded-xl bg-[#141417]/95 p-3 text-center text-sm text-slate-300">
