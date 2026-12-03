@@ -19,7 +19,7 @@ import { CyprusMapLoading } from './CyprusMapLoading.tsx';
 import { CyprusWeatherLayer } from './CyprusWeatherLayer.tsx';
 import { CityTemperatures } from './CyprusCityTemperatures.tsx';
 import { SeaWaveHeights } from './CyprusSeaWaves.tsx';
-import { WeatherPanel, useWeatherController } from './CyprusWeatherPanel.tsx';
+import { RainLegend, WeatherPanel, useWeatherController } from './CyprusWeatherPanel.tsx';
 import { cyprusMapCache, type SocialMapMarker } from './cyprusMapCache.ts';
 import { APARTMENT_LAYER_ENABLED, APARTMENTS_CYPRUS_MAP_LAYER, CYPRUS_MAP_LAYERS, DEFAULT_CYPRUS_MAP_LAYER, WEATHER_CYPRUS_MAP_LAYER, socialEventMapLayer, type CyprusMapLayer } from './cyprusMapLayers.ts';
 
@@ -952,6 +952,7 @@ export function CyprusEventsMap({
           </div> : <div className="flex-1" />}
         </div>
       )}
+      {isWeatherLayer && weather.layers.rain && !mapLoading && !panel && !activeSelected && !selectedSocial && <RainLegend />}
       {!mapLoading && !panel && !activeSelected && !selectedSocial && (
         <div className="pointer-events-none absolute right-4 top-[calc(2.25rem+env(safe-area-inset-top))] z-[1000] flex flex-col gap-3">
           <button

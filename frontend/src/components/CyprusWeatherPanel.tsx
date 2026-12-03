@@ -75,11 +75,11 @@ function DateStrip({ day, today, lang, onChange }: { day: number; today: string;
     return () => observer.disconnect();
   }, []);
   // The strip stays put while the selection moves inside the visible window; it only scrolls once the
-  // selected date reaches the right-most visible chip (or goes back past the left edge).
+  // selected date reaches the right-most or left-most visible chip, revealing the dates beyond that edge.
   useEffect(() => {
     setOffset((current) => {
       let next = current;
-      if (day < current) next = day;
+      if (day <= current) next = day - 1; // left-most chip: reveal the earlier date(s)
       else if (day >= current + visible - 1) next = day - 1;
       return Math.min(Math.max(0, FORECAST_DAYS - visible), Math.max(0, next));
     });
@@ -87,10 +87,10 @@ function DateStrip({ day, today, lang, onChange }: { day: number; today: string;
   const days = useMemo(() => Array.from({ length: FORECAST_DAYS }, (_, index) => {
     const date = new Date(`${addDays(today, index)}T12:00:00Z`);
     return {
-      weekday: index === 0 ? t('cyprus_map.today') : date.toLocaleDateString(lang, { timeZone: 'UTC', weekday: 'short' }),
+      weekday: date.toLocaleDateString(lang, { timeZone: 'UTC', weekday: 'short' }),
       label: date.toLocaleDateString(lang, { timeZone: 'UTC', day: 'numeric', month: 'short' }),
     };
-  }), [today, lang, t]);
+  }), [today, lang]);
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     drag.current = { x: event.clientX, moved: false };
@@ -208,17 +208,6 @@ export function WeatherPanel({ controller, lang }: { controller: WeatherControll
           />
           <span className="w-11 shrink-0 text-right tabular-nums text-[#D9BD82]">{String(hour).padStart(2, '0')}:00</span>
         </div>
-        {layers.rain && (
-          <div className="mt-1 flex items-center gap-2 text-[10px] text-slate-400">
-            <span>{t('cyprus_map.weather_layer_rain')}</span>
-            <span
-              aria-hidden="true"
-              className="h-1.5 flex-1 rounded-full"
-              style={{ background: `linear-gradient(to right, ${RAIN_STOPS.slice(2).map(([, r, g, b]) => `rgb(${r},${g},${b})`).join(',')})` }}
-            />
-            <span>0.5 → 10+ {t('cyprus_map.weather_unit_mmh')}</span>
-          </div>
-        )}
         {(failed || loading || missing.length > 0) && (
           <p role="status" className={`mt-1 text-[11px] ${failed ? 'text-red-300' : 'text-slate-400'}`}>
             {failed ? t('cyprus_map.weather_error')
@@ -227,6 +216,28 @@ export function WeatherPanel({ controller, lang }: { controller: WeatherControll
           </p>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Rain colour scale, shown at the top of the map while the rain layer is on. */
+export function RainLegend() {
+  const { t } = useTranslation();
+  return (
+    <div
+      role="img"
+      aria-label={`${t('cyprus_map.weather_layer_rain')}, ${t('cyprus_map.weather_unit_mmh')}: 0.5 – 10+`}
+      className="pointer-events-none absolute left-4 right-[5.25rem] top-[calc(2.25rem+env(safe-area-inset-top))] z-[1000] rounded-xl border border-[#C5A059]/40 bg-[#141417]/95 px-3 py-2 shadow-lg backdrop-blur-md"
+    >
+      <div className="flex items-baseline justify-between gap-2 text-[11px] text-slate-300">
+        <span className="truncate">{t('cyprus_map.weather_layer_rain')}, {t('cyprus_map.weather_unit_mmh')}</span>
+        <span className="shrink-0 tabular-nums text-slate-400">0.5 → 10+</span>
+      </div>
+      <div
+        aria-hidden="true"
+        className="mt-1.5 h-1.5 rounded-full"
+        style={{ background: `linear-gradient(to right, ${RAIN_STOPS.slice(2).map(([, r, g, b]) => `rgb(${r},${g},${b})`).join(',')})` }}
+      />
     </div>
   );
 }
