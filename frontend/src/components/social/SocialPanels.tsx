@@ -7,19 +7,6 @@ type FriendRequest = { id: number; sender: SocialProfile };
 type TagRequest = { id: number; location: string };
 type ChatMessage = { id: number; sender: SocialProfile | null; body: string; created_at: string; is_mine: boolean };
 type JoinRequest = { id: number; user: SocialProfile };
-type Report = {
-  id: number;
-  event_id: number;
-  reporter_id: number;
-  category: string;
-  created_at: string;
-  owner_id: number | null;
-  location: string | null;
-  description: string | null;
-  photo_url: string | null;
-  status: 'open' | 'resolved';
-  hidden: boolean;
-};
 
 const inputStyle = 'w-full rounded-xl border border-[#C5A059]/30 bg-[#1A1A1E] p-2.5 text-white outline-none focus:border-[#C5A059]';
 const actionStyle = 'rounded-xl border border-[#C5A059]/40 px-3 py-2 text-[#C5A059] disabled:opacity-50';
@@ -255,49 +242,4 @@ export function SocialChatPanel({
   );
 }
 
-export function SocialReportsPanel({
-  reports,
-  busy,
-  error,
-  onVerify,
-  onHide,
-  onResolve,
-  onClose,
-}: {
-  reports: Report[];
-  busy: boolean;
-  error: string | null;
-  onVerify: (telegramId: number) => void;
-  onHide: (eventId: number) => void;
-  onResolve: (reportId: number) => void;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-  const [userId, setUserId] = useState('');
-  return (
-    <aside className="absolute inset-x-3 bottom-3 top-[calc(1rem+env(safe-area-inset-top))] z-[1100] mx-auto max-w-md space-y-4 overflow-y-auto rounded-2xl border border-[#C5A059]/40 bg-[#141417] p-4 text-sm text-white shadow-2xl">
-      <header className="flex items-center justify-between">
-        <h2 className="font-serif text-xl text-[#FFE28A]">{t('social.admin_reports')}</h2>
-        <button type="button" onClick={onClose} aria-label={t('social.close')} className="text-2xl text-[#C5A059]">×</button>
-      </header>
-      {reports.map((report) => (
-        <div key={report.id} className="space-y-2 rounded-lg bg-[#1A1A1E] p-3">
-          <p>#{report.event_id} · {report.location} · {t(`social.report_${report.category}`)} · ID {report.reporter_id}</p>
-          {report.description && <p className="text-slate-300">{report.description}</p>}
-          {report.photo_url && <img src={report.photo_url} alt="" className="aspect-video w-full rounded-lg object-cover" />}
-          <div className="flex gap-2">
-            {!report.hidden && <button type="button" disabled={busy} onClick={() => onHide(report.event_id)} className={actionStyle}>{t('social.admin_hide_event')}</button>}
-            {report.status === 'open' && <button type="button" disabled={busy} onClick={() => onResolve(report.id)} className={actionStyle}>{t('social.admin_resolve_report')}</button>}
-          </div>
-        </div>
-      ))}
-      <div className="flex gap-2 border-t border-[#C5A059]/20 pt-3">
-        <input type="number" min={1} value={userId} onChange={(event) => setUserId(event.target.value)} placeholder={t('social.friend_id')} aria-label={t('social.friend_id')} className={inputStyle} />
-        <button type="button" disabled={busy || !userId} onClick={() => onVerify(Number(userId))} className={actionStyle}>{t('social.admin_verify')}</button>
-      </div>
-      {error && <p role="alert" className="text-red-300">{error}</p>}
-    </aside>
-  );
-}
-
-export type { FriendRequest, TagRequest, ChatMessage, JoinRequest, Report };
+export type { FriendRequest, TagRequest, ChatMessage, JoinRequest };

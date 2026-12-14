@@ -473,10 +473,6 @@ class Message(BaseModel):
     body: str = Field(min_length=1, max_length=1000)
 
 
-class Report(BaseModel):
-    category: Literal["spam", "inappropriate", "false_location"]
-
-
 class Verify(BaseModel):
     verified: bool
 
@@ -951,34 +947,6 @@ def send_chat(event_id: int, data: Message, user=Depends(auth()), db: Session = 
     return chat_json(item, e, uid(user), minis(db, [item.sender_id]))
 
 
-@router.post("/events/{event_id}/report", dependencies=[limit("report", 10, 3600)])
-def report(event_id: int, data: Report, user=Depends(auth()), db: Session = Depends(get_db)):
-    e = event_for(db, event_id, uid(user))
-    if e.owner_id == uid(user):
-        fail(403, "Cannot report own event")
-    if db.query(m.SocialReport).filter_by(event_id=event_id, reporter_id=uid(user)).first():
-        fail(409, "Already reported")
-    db.add(m.SocialReport(event_id=event_id, reporter_id=uid(user), category=data.category))
-    commit(db)
-    return {"status": "reported"}
-
-
-@router.get("/admin/reports")
-def reports(user=Depends(admin()), db: Session = Depends(get_db)):
-    return [{"id": r.id, "event_id": r.event_id, "reporter_id": r.reporter_id,
-             "category": r.category, "created_at": utc(r.created_at).isoformat(),
-             "owner_id": e.owner_id if (e := db.get(m.SocialEvent, r.event_id)) else None,
-             "description": e.description if e else None,
-             "location": e.location if e else None,
-             "visibility": e.visibility if e else None,
-             "hidden": e.hidden if e else None,
-             "status": r.status,
-             "resolved_at": utc(r.resolved_at).isoformat() if r.resolved_at else None,
-             "resolved_by": r.resolved_by,
-             "photo_url": event_photo_url(e, moderator=True) if e else None}
-            for r in db.query(m.SocialReport).order_by(m.SocialReport.id.desc()).limit(500)]
-
-
 @router.get("/admin/events/{event_id}")
 def review_event(event_id: int, user=Depends(admin()), db: Session = Depends(get_db)):
     e = db.get(m.SocialEvent, event_id)
@@ -1046,19 +1014,6 @@ def hide_event(event_id: int, user=Depends(admin()), db: Session = Depends(get_d
     e.hidden = True
     commit(db)
     return {"id": e.id, "hidden": True}
-
-
-@router.post("/admin/reports/{report_id}/resolve")
-def resolve_report(report_id: int, user=Depends(admin()), db: Session = Depends(get_db)):
-    r = db.get(m.SocialReport, report_id)
-    if not r:
-        fail(404, "Report not found")
-    if r.status != "resolved":
-        r.status = "resolved"
-        r.resolved_at = now()
-        r.resolved_by = uid(user)
-        commit(db)
-    return {"id": r.id, "status": "resolved"}
 
 
 @router.post("/admin/profiles/{telegram_id}/verify")

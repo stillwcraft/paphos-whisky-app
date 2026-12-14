@@ -4,7 +4,7 @@ export const MINI_APP_URL = 'https://t.me/CyprusWhiskyClubBot/NoMoreDram';
 
 export type MiniAppDestination =
   | { kind: 'entity'; entity: 'event' | 'bottle' | 'distillery' | 'social_event'; id: number }
-  | { kind: 'tab'; tab: PresentationRoute | 'presentations' | 'admin'; distilleryId?: number; openReports?: boolean }
+  | { kind: 'tab'; tab: PresentationRoute | 'presentations' | 'admin'; distilleryId?: number }
   | { kind: 'presentation'; roomId: string };
 
 export function parseMiniAppStartParam(value: string): MiniAppDestination | null {

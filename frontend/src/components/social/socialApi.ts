@@ -2,7 +2,7 @@ import { telegramAuthHeaders } from '@/telegramAuth.ts';
 import type { SocialEvent, SocialProfile } from './SocialEventCard.tsx';
 import type { SocialMapMarker } from '../cyprusMapCache.ts';
 import type { GlobalEventDraft, RegularEventDraft, SocialEventUpdateDraft } from './SocialEventForms.tsx';
-import type { ChatMessage, FriendRequest, JoinRequest, Report, TagRequest } from './SocialPanels.tsx';
+import type { ChatMessage, FriendRequest, JoinRequest, TagRequest } from './SocialPanels.tsx';
 import { compressSocialImage } from './compressImage.ts';
 
 const API_URL = `${import.meta.env.VITE_API_BASE_URL ?? 'https://paphos-whisky-api.onrender.com'}/api/social`;
@@ -94,9 +94,6 @@ export class SocialApi {
   deleteEvent(id: number) { return this.request<void>(`/admin/events/${id}`, 'DELETE'); }
   cheer(id: number) { return this.request<SocialEvent>(`/events/${id}/cheer`, 'POST'); }
   join(id: number) { return this.request<{ id: number; status: string; notification_status: DeliveryStatus }>(`/events/${id}/join`, 'POST'); }
-  report(id: number, reason: 'spam' | 'inappropriate' | 'false_location') {
-    return this.request<void>(`/events/${id}/report`, 'POST', { category: reason });
-  }
   blockEvent(id: number) { return this.request<void>(`/events/${id}/block`, 'POST'); }
   profile() { return this.request<SocialProfile>('/profile'); }
   updateProfile(displayName: string, age: number | null, photoKey?: string | null, removeAvatar = false) {
@@ -129,10 +126,8 @@ export class SocialApi {
   acceptJoin(id: number, requestId: number) {
     return this.request<{ status: string; notification_status: DeliveryStatus }>(`/events/${id}/join-requests/${requestId}/accept`, 'POST');
   }
-  reports() { return this.request<Report[]>('/admin/reports'); }
   verify(telegramId: number) { return this.request<void>(`/admin/profiles/${telegramId}/verify`, 'POST', { verified: true }); }
   hideEvent(id: number) { return this.request<void>(`/admin/events/${id}/hide`, 'POST'); }
-  resolveReport(id: number) { return this.request<void>(`/admin/reports/${id}/resolve`, 'POST'); }
 
   async upload(file: File, kind: 'event' | 'avatar'): Promise<string> {
     const image = await compressSocialImage(file);

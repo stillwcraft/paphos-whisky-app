@@ -212,7 +212,6 @@ class SocialTest(unittest.TestCase):
         event_id = self.create()
         self.actor = 2
         join_id = self.request("POST", f"/events/{event_id}/join").json()["id"]
-        self.request("POST", f"/events/{event_id}/report", json={"category": "spam"})
         self.request("POST", f"/events/{event_id}/cheer")
         self.actor = 1
         self.request("POST", f"/events/{event_id}/join-requests/{join_id}/accept")
@@ -230,7 +229,7 @@ class SocialTest(unittest.TestCase):
             self.assertEqual(self.request("PUT", f"/admin/events/{deleted_id}", json=self.regular_update()).status_code, 404)
         with self.Session() as db:
             for model in (models.SocialTag, models.SocialJoinRequest, models.SocialChatMessage,
-                          models.SocialCheer, models.SocialReport):
+                          models.SocialCheer):
                 self.assertEqual(db.query(model).filter(model.event_id.in_((event_id, global_id))).count(), 0)
             self.assertIsNotNone(db.get(models.SocialMedia, key))
 
@@ -271,7 +270,7 @@ class SocialTest(unittest.TestCase):
             self.assertEqual(self.request("GET", f"/events/{event_id}").status_code, 200)
             self.assertIn(event_id, [event["id"] for event in self.request("GET", "/events").json()])
             self.assertEqual(self.request("POST", "/events/global", json=self.global_payload()).status_code, 403)
-            self.assertEqual(self.request("GET", "/admin/reports").status_code, 403)
+            self.assertEqual(self.request("GET", f"/admin/events/{event_id}").status_code, 403)
 
             self.actor = 4
             self.assertEqual(self.request("GET", "/profile").status_code, 200)
@@ -469,8 +468,6 @@ class SocialTest(unittest.TestCase):
         self.assertEqual(self.request("GET", f"/events/{event}/chat").json(), [])
         self.assertEqual(self.request("POST", f"/events/{event}/join").status_code, 403)
         self.assertEqual(self.request("POST", f"/events/{event}/chat", json={"body": "Hello"}).status_code, 200)
-        self.assertEqual(self.request("POST", f"/events/{event}/report",
-                                      json={"category": "spam"}).status_code, 200)
         self.actor = 2
         self.assertEqual(self.request("GET", f"/events/{event}/chat").json()[0]["body"], "Hello")
         self.assertEqual(self.request("POST", f"/events/{event}/chat", json={"body": "Hi"}).status_code, 200)
@@ -480,8 +477,6 @@ class SocialTest(unittest.TestCase):
         self.assertEqual(self.request("POST", f"/events/{event}/chat", json={"body": "No"}).status_code, 404)
         self.actor = 4
         self.assertEqual(self.request("GET", f"/events/{event}/join-requests").status_code, 403)
-        self.assertEqual(self.request("GET", "/admin/reports").json()[0]["photo_url"],
-                         self.global_payload()["image_urls"][0])
         self.assertEqual(self.request("GET", f"/admin/events/{event}").json()["photo_url"],
                          self.global_payload()["image_urls"][0])
         self.assertEqual(self.request("POST", f"/admin/events/{event}/hide").status_code, 200)
@@ -852,7 +847,7 @@ class SocialTest(unittest.TestCase):
         self.assertFalse(restored.json()["avatar_hidden"])
         self.assertIsNotNone(restored.json()["avatar_url"])
 
-    def test_anonymous_join_capacity_chat_expiry_report(self):
+    def test_anonymous_join_capacity_chat_expiry(self):
         event = self.create("anonymous")
         self.actor = 2
         detail = self.request("GET", f"/events/{event}").json()
@@ -874,10 +869,7 @@ class SocialTest(unittest.TestCase):
         chat = self.request("GET", f"/events/{event}/chat").json()
         self.assertIsNone(chat[0]["sender"])
         self.assertIsNone(self.request("GET", f"/events/{event}").json()["attendees"][0]["age"])
-        self.assertEqual(self.request("POST", f"/events/{event}/report",
-                                      json={"category": "false_location"}).status_code, 200)
         self.actor = 4
-        self.assertEqual(self.request("GET", "/admin/reports").json()[0]["category"], "false_location")
         self.assertEqual(self.request("POST", "/admin/profiles/2/verify",
                                       json={"verified": True}).status_code, 200)
         self.actor = 2
@@ -916,25 +908,14 @@ class SocialTest(unittest.TestCase):
         self.assertEqual(self.request("DELETE", f"/blocks/{rows[0]['id']}").status_code, 200)
         self.assertEqual(self.request("GET", f"/events/{event}").status_code, 200)
 
-    def test_admin_hides_event_and_resolves_report_even_with_flag_off(self):
+    def test_admin_hides_event_even_with_flag_off(self):
         event = self.create("anonymous")
-        self.actor = 2
-        report = self.request("POST", f"/events/{event}/report",
-                              json={"category": "inappropriate"})
-        self.assertEqual(report.status_code, 200, report.text)
         self.actor = 4
         with patch.dict(os.environ, {"SOCIAL_EVENTS_ENABLED": "false", "ADMIN_TELEGRAM_ID": "4"}):
-            reports = self.request("GET", "/admin/reports").json()
-            report_id = reports[0]["id"]
-            self.assertEqual(reports[0]["status"], "open")
-            self.assertFalse(reports[0]["hidden"])
+            self.assertFalse(self.request("GET", f"/admin/events/{event}").json()["hidden"])
             self.assertEqual(self.request("GET", f"/admin/events/{event}").json()["owner"]["telegram_id"], 1)
             self.assertEqual(self.request("POST", f"/admin/events/{event}/hide").json(),
                              {"id": event, "hidden": True})
-            self.assertEqual(self.request("POST", f"/admin/reports/{report_id}/resolve").json(),
-                             {"id": report_id, "status": "resolved"})
-            self.assertTrue(self.request("GET", "/admin/reports").json()[0]["hidden"])
-            self.assertEqual(self.request("GET", "/admin/reports").json()[0]["resolved_by"], 4)
             self.assertTrue(self.request("GET", f"/admin/events/{event}").json()["hidden"])
             self.assertEqual(self.request("GET", f"/events/{event}").status_code, 404)
             self.actor = 1
@@ -950,12 +931,9 @@ class SocialTest(unittest.TestCase):
         self.actor = 2
         self.assertEqual(self.request("GET", f"/events/{event}").status_code, 404)
         self.assertEqual(self.request("POST", f"/events/{event}/join").status_code, 404)
-        self.assertEqual(self.request("POST", f"/events/{event}/report",
-                                      json={"category": "spam"}).status_code, 404)
         self.assertEqual(self.request("POST", f"/events/{event}/block").status_code, 404)
         self.assertEqual(self.request("GET", f"/admin/events/{event}").status_code, 403)
         self.assertEqual(self.request("POST", f"/admin/events/{event}/hide").status_code, 403)
-        self.assertEqual(self.request("POST", f"/admin/reports/{report_id}/resolve").status_code, 403)
 
     def test_media_rejects_unowned_keys_and_malformed_images(self):
         self.assertEqual(self.request("POST", "/media?kind=event", content=b"not an image").status_code, 422)
@@ -998,7 +976,7 @@ class SocialTest(unittest.TestCase):
             "capacity": 2, "start": "now", "ttl": "1h", "photo_key": foreign_key,
         }).status_code, 422)
         self.actor = 2
-        self.assertEqual(self.request("GET", "/admin/reports").status_code, 403)
+        self.assertEqual(self.request("GET", "/admin/events/1").status_code, 403)
 
     def test_unlimited_capacity_accepts_multiple_attendees(self):
         photo_key = self.uploaded_photo()
@@ -1252,14 +1230,14 @@ class SocialTest(unittest.TestCase):
             self.assertEqual(self.request("GET", "/events").status_code, 200)
             self.assertEqual(self.request("GET", f"/events/{event}").status_code, 200)
             self.assertEqual(self.request("GET", "/profile").status_code, 200)
-            self.assertEqual(self.request("GET", "/admin/reports").status_code, 403)
+            self.assertEqual(self.request("GET", f"/admin/events/{event}").status_code, 403)
             self.actor = 4
             with self.Session() as db:
                 db.get(models.SocialProfile, 4).age = None
                 db.commit()
             self.assertEqual(self.request("GET", "/events").status_code, 200)
             self.assertEqual(self.request("GET", "/profile").status_code, 200)
-            self.assertEqual(self.request("GET", "/admin/reports").status_code, 200)
+            self.assertEqual(self.request("GET", f"/admin/events/{event}").status_code, 200)
             self.actor = 1
             os.environ["SOCIAL_EVENTS_ENABLED"] = "false"
             self.assertEqual(self.request("GET", "/events").status_code, 200)

@@ -169,19 +169,6 @@ class SocialChatMessage(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
 
 
-class SocialReport(Base):
-    __tablename__ = "social_reports"
-    id = Column(Integer, primary_key=True)
-    event_id = Column(Integer, ForeignKey("social_events.id", ondelete="CASCADE"), nullable=False, index=True)
-    reporter_id = Column(BigInteger, nullable=False)
-    category = Column(String(20), nullable=False)
-    status = Column(String(10), nullable=False, default="open")
-    resolved_at = Column(DateTime(timezone=True), nullable=True)
-    resolved_by = Column(BigInteger, nullable=True)
-    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
-    __table_args__ = (UniqueConstraint("event_id", "reporter_id"),)
-
-
 class Article(Base):
     __tablename__ = "articles"
 

@@ -96,7 +96,6 @@ export function SocialEventCard({
   onJoin,
   onShare,
   onChat,
-  onReport,
   onBlock,
   canManage,
   onEdit,
@@ -109,7 +108,6 @@ export function SocialEventCard({
   onJoin: () => void;
   onShare: () => void;
   onChat: () => void;
-  onReport: (reason: 'spam' | 'inappropriate' | 'false_location') => void;
   onBlock: () => void;
   canManage: boolean;
   onEdit: () => void;
@@ -118,7 +116,6 @@ export function SocialEventCard({
   const { t, i18n } = useTranslation();
   const isGlobal = event.event_type === 'global';
   const [now, setNow] = useState(Date.now());
-  const [showReport, setShowReport] = useState(false);
   const [showBlock, setShowBlock] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const deleteTriggerRef = useRef<HTMLButtonElement>(null);
@@ -194,15 +191,6 @@ export function SocialEventCard({
         </div>
       </div>
       <footer className="max-h-[50%] shrink-0 space-y-2 overflow-y-auto border-t border-[#C5A059]/20 bg-[#141417] p-3 text-sm">
-        {!isGlobal && showReport && (
-          <div className="flex flex-wrap gap-2 rounded-lg border border-red-400/30 p-2 text-xs">
-            {(['spam', 'inappropriate', 'false_location'] as const).map((reason) => (
-              <button key={reason} type="button" disabled={busy} onClick={() => { onReport(reason); setShowReport(false); }} className="rounded-md border border-red-400/40 px-2 py-1 text-red-300">
-                {t(`social.report_${reason}`)}
-              </button>
-            ))}
-          </div>
-        )}
         {!isGlobal && showBlock && (
           <div className="flex items-center justify-between gap-2 text-xs text-red-300">
             {t('social.confirm_block')}
@@ -226,8 +214,7 @@ export function SocialEventCard({
         </div>
         {!isGlobal && !event.is_owner && (
           <div className="flex justify-end gap-4 pt-1 text-xs text-red-400/70">
-            <button type="button" onClick={() => { setShowReport(!showReport); setShowBlock(false); }}>⚑ {t('social.report')}</button>
-            <button type="button" onClick={() => { setShowBlock(!showBlock); setShowReport(false); }}>{t('social.block')}</button>
+            <button type="button" onClick={() => { setShowBlock(!showBlock); }}>{t('social.block')}</button>
           </div>
         )}
         {canManage && (

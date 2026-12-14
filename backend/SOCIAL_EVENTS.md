@@ -38,7 +38,6 @@ by the current user's `/profile` endpoint for the one-time 18+ gate. Anonymous
 owners remain `owner: null` and are omitted from non-owner attendee lists.
 After a user confirms their age, it remains on their own profile across visits;
 only the configured admin may save a profile with `age: null`.
-The moderator reports entry is in the admin tab, not on the map.
 For `PUT /api/social/profile`, omitting `avatar_key` preserves the current
 avatar; explicitly sending `avatar_key: null` removes it. Actual changes to
 profile fields reset the manually assigned verification badge.
@@ -123,15 +122,11 @@ The tagged friend can `POST /api/social/events/{event_id}/tags/accept` for
 Declined tags are not displayed, and hidden, expired, or blocked events cannot
 be confirmed. Blocking also removes any tags between the pair.
 
-Moderation (configured admin only): `GET /api/social/admin/reports` includes
-`status: "open" | "resolved"`, `hidden`, `resolved_at`, and `resolved_by`.
-`GET /api/social/admin/events/{event_id}` lets admins review events even when
+Moderation (configured admin only): `GET /api/social/admin/events/{event_id}` lets admins review events even when
 hidden or expired. `POST /api/social/admin/events/{event_id}/hide` returns
 `{"id": number, "hidden": true}` and immediately removes the event from normal
-list/detail/chat/join/report/block routes for everyone, including the owner.
-`POST /api/social/admin/reports/{report_id}/resolve` returns
-`{"id": number, "status": "resolved"}`. Hiding and resolving are independent
-moderator decisions. Signed URLs issued before hiding can remain usable until
+list/detail/chat/join/block routes for everyone, including the owner.
+Signed URLs issued before hiding can remain usable until
 their short expiration; they cannot be individually revoked by Supabase Storage.
 
 `PUT /api/social/admin/events/{event_id}` replaces an existing regular or global
@@ -143,7 +138,7 @@ Regular events additionally require `capacity` (`null` for unlimited; otherwise
 description characters, and optionally accept `photo_key`: omit it to retain
 the existing image, or supply a new unused event photo uploaded by the admin.
 Global events require `image_urls` (1–5 HTTPS URLs) and permit up to 5000
-description characters. The event owner and existing tags, joins, chat, reports,
+description characters. The event owner and existing tags, joins, chat,
 and cheers are not changed. Only the authenticated admin can edit events,
 including those owned by other users.
 `DELETE /api/social/admin/events/{event_id}` hard-deletes either type and its
@@ -168,9 +163,7 @@ bucket; never put the service role key in the frontend. Do not use a SQL-only
 cron to delete files: Storage objects must be removed through the Storage API.
 
 Events and their private photos are removed 7 days after expiry. Global events
-with external image URLs are removed without contacting those hosts. An open
-report blocks deletion; resolved reports keep the event until at least 30 days
-after the latest resolution. Removing an event cascades to its reports, tags, joins,
+with external image URLs are removed without contacting those hosts. Removing an event cascades to its tags, joins,
 cheers, and chat. Uploads not referenced by an event or current profile
 avatar are removed 24 hours after upload, including replaced/cleared avatars
 and abandoned event photos. Current avatars are not affected by event expiry.

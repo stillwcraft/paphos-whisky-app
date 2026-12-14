@@ -251,8 +251,8 @@ function BottleFields({ backgrounds, form, setForm, includeLabel }: { background
   </div>;
 }
 
-export function AdminTab({ onOpenSocialReports, onPresentationBroadcastStarted }: {
-  onOpenSocialReports: () => void; onPresentationBroadcastStarted: () => void;
+export function AdminTab({ onPresentationBroadcastStarted }: {
+  onPresentationBroadcastStarted: () => void;
 }) {
   const { t } = useTranslation();
   const initDataRaw = useSignal(initData.raw);
@@ -274,6 +274,7 @@ export function AdminTab({ onOpenSocialReports, onPresentationBroadcastStarted }
   const [editingTabBottleId, setEditingTabBottleId] = useState<number | null>(null);
   const [catalogDistilleryId, setCatalogDistilleryId] = useState<number | null>(null);
   const [openBottleLists, setOpenBottleLists] = useState<number[]>([]);
+  const [openEventBottleGroups, setOpenEventBottleGroups] = useState<string[]>([]);
   const [deletion, setDeletion] = useState<Deletion | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [savingTastingTag, setSavingTastingTag] = useState(false);
@@ -448,6 +449,17 @@ export function AdminTab({ onOpenSocialReports, onPresentationBroadcastStarted }
     const form = bottleFormFromItem(bottle);
     if (bottle.distillery_id === null) { setTabBottleForm(form); setEditingTabBottleId(bottle.id); } else { setCatalogBottleForm(form); setCatalogDistilleryId(bottle.distillery_id); setEditingCatalogBottleId(bottle.id); setOpenBottleLists((current) => current.includes(bottle.distillery_id!) ? current : [...current, bottle.distillery_id!]); }
   };
+  const eventBottleGroups = (() => {
+    const groups = new Map<string, { key: string; name: string; bottles: Bottle[] }>();
+    for (const bottle of bottles) {
+      const distillery = distilleries.find((item) => item.id === bottle.distillery_id);
+      const key = distillery ? `d-${distillery.id}` : 'none';
+      const group = groups.get(key) ?? { key, name: distillery?.name ?? 'Other (no distillery)', bottles: [] };
+      group.bottles.push(bottle);
+      groups.set(key, group);
+    }
+    return [...groups.values()].sort((a, b) => (a.key === 'none' ? 1 : b.key === 'none' ? -1 : a.name.localeCompare(b.name)));
+  })();
   const copyDeepLink = async (kind: 'event' | 'bottle' | 'distillery', id: number) => {
     const link = `${DEEP_LINK_BASE_URL}?startapp=${kind}_${id}`;
     if (!navigator.clipboard) {
@@ -465,7 +477,6 @@ export function AdminTab({ onOpenSocialReports, onPresentationBroadcastStarted }
 
   return <div style={pageStyle}>
     {message && <p style={messageStyle}>{message}</p>}
-    <button type="button" style={buttonStyle} onClick={onOpenSocialReports}>{t('social.admin_reports')}</button>
     <Accordion title={t('presentation.manage')}>
       <Suspense fallback={<p>{t('common.loading')}</p>}>
         <AdminPresentationsPanel onBroadcastStarted={onPresentationBroadcastStarted} />
@@ -493,29 +504,45 @@ export function AdminTab({ onOpenSocialReports, onPresentationBroadcastStarted }
         <I18nTextEditor label="Description" multiline translations={eventForm.description_i18n} onChange={(description_i18n) => setEventForm({ ...eventForm, description: description_i18n.en, description_i18n })} />
         <fieldset style={{ ...fieldGroupStyle, border: 0, margin: 0, padding: 0 }}>
           <legend style={fieldLabelStyle}>Tasting Bottles</legend>
-          <div style={{ ...listStyle, marginTop: 0, maxHeight: 240, overflowY: 'auto' }}>
-            {bottles.length === 0 ? <span style={{ color: '#9E9D9A', fontSize: 13 }}>No bottles available.</span> : bottles.map((bottle) => {
-              const selected = eventForm.bottle_ids.includes(bottle.id);
-              const distillery = distilleries.find((item) => item.id === bottle.distillery_id);
-              return <label key={bottle.id} style={{ ...rowStyle, border: selected ? '1px solid #C5A059' : '1px solid transparent', cursor: 'pointer' }}>
-                <span style={{ alignItems: 'center', display: 'flex', gap: 8, minWidth: 0 }}>
-                  <input
-                    checked={selected}
-                    type="checkbox"
-                    onChange={() => setEventForm((current) => ({
-                      ...current,
-                      bottle_ids: selected
-                        ? current.bottle_ids.filter((id) => id !== bottle.id)
-                        : [...current.bottle_ids, bottle.id],
-                    }))}
-                  />
-                  <span style={{ minWidth: 0 }}>
-                    <strong style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{bottle.name}</strong>
-                    <small style={{ color: '#9E9D9A' }}>{[distillery?.name, bottle.age, bottle.abv].filter(Boolean).join(' · ')}</small>
-                  </span>
-                </span>
-                {bottle.image_url && <img alt="" src={bottle.image_url} style={{ borderRadius: 4, height: 36, objectFit: 'cover', width: 28 }} />}
-              </label>;
+          <div style={{ ...listStyle, marginTop: 0 }}>
+            {bottles.length === 0 ? <span style={{ color: '#9E9D9A', fontSize: 13 }}>No bottles available.</span> : eventBottleGroups.map((group) => {
+              const isOpen = openEventBottleGroups.includes(group.key);
+              const selectedCount = group.bottles.filter((bottle) => eventForm.bottle_ids.includes(bottle.id)).length;
+              return <div key={group.key}>
+                <button
+                  aria-expanded={isOpen}
+                  style={{ ...rowStyle, border: selectedCount > 0 ? '1px solid #C5A059' : '1px solid transparent', color: 'inherit', cursor: 'pointer', width: '100%' }}
+                  type="button"
+                  onClick={() => setOpenEventBottleGroups((current) => current.includes(group.key) ? current.filter((key) => key !== group.key) : [...current, group.key])}
+                >
+                  <strong>{isOpen ? '▾' : '▸'} {group.name}</strong>
+                  <small style={{ color: selectedCount > 0 ? '#C5A059' : '#9E9D9A' }}>{selectedCount > 0 ? `${selectedCount} / ${group.bottles.length}` : group.bottles.length}</small>
+                </button>
+                {isOpen && <div style={{ ...listStyle, marginTop: 6, maxHeight: 240, overflowY: 'auto' }}>
+                  {group.bottles.map((bottle) => {
+                    const selected = eventForm.bottle_ids.includes(bottle.id);
+                    return <label key={bottle.id} style={{ ...rowStyle, border: selected ? '1px solid #C5A059' : '1px solid transparent', cursor: 'pointer' }}>
+                      <span style={{ alignItems: 'center', display: 'flex', gap: 8, minWidth: 0 }}>
+                        <input
+                          checked={selected}
+                          type="checkbox"
+                          onChange={() => setEventForm((current) => ({
+                            ...current,
+                            bottle_ids: selected
+                              ? current.bottle_ids.filter((id) => id !== bottle.id)
+                              : [...current.bottle_ids, bottle.id],
+                          }))}
+                        />
+                        <span style={{ minWidth: 0 }}>
+                          <strong style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{bottle.name}</strong>
+                          <small style={{ color: '#9E9D9A' }}>{[bottle.age, bottle.abv].filter(Boolean).join(' · ')}</small>
+                        </span>
+                      </span>
+                      {bottle.image_url && <img alt="" src={bottle.image_url} style={{ borderRadius: 4, height: 36, objectFit: 'cover', width: 28 }} />}
+                    </label>;
+                  })}
+                </div>}
+              </div>;
             })}
           </div>
         </fieldset>

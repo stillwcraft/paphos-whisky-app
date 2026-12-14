@@ -26,9 +26,7 @@ export function PresentationLinkScreen({ destination, onClose, onNavigate, style
   const isAdmin = Number.isSafeInteger(adminId) && user?.id === adminId;
   const [selectedId, setSelectedId] = useState<number | null>(() => destination.kind === 'entity'
     ? destination.id : destination.kind === 'tab' ? destination.distilleryId ?? null : null);
-  const [openReports, setOpenReports] = useState(destination.kind === 'tab' && Boolean(destination.openReports));
   const clearSelected = useCallback(() => setSelectedId(null), []);
-  const clearReports = useCallback(() => setOpenReports(false), []);
   const closeRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLElement>(null);
   const entity = destination.kind === 'entity' ? destination.entity : null;
@@ -70,8 +68,7 @@ export function PresentationLinkScreen({ destination, onClose, onNavigate, style
     content = <CyprusEventsMap isAdmin={isAdmin}
       initialSocialEventId={entity === 'social_event' ? selectedId : null} onSocialEventHandled={clearSelected}
       onSelectEvent={id => onNavigate({ kind: 'entity', entity: 'event', id })}
-      onDetailClosed={entity === 'social_event' ? onClose : undefined}
-      openReports={openReports} onReportsHandled={clearReports} />;
+      onDetailClosed={entity === 'social_event' ? onClose : undefined} />;
   } else if (tab === 'map') {
     content = <ScotlandWhiskyMap selectedDistilleryId={selectedId} onSelectedDistilleryHandled={clearSelected}
       onSelectDistillery={distillery => onNavigate({ kind: 'entity', entity: 'distillery', id: distillery.id })} onClose={onClose} />;
@@ -82,7 +79,7 @@ export function PresentationLinkScreen({ destination, onClose, onNavigate, style
   } else if (tab === 'articles' && (import.meta.env.DEV || isAdmin)) {
     content = <NewsFeedTab />;
   } else if (tab === 'admin' && isAdmin) {
-    content = <AdminTab onOpenSocialReports={() => onNavigate({ kind: 'tab', tab: 'cyprus-map', openReports: true })}
+    content = <AdminTab
       onPresentationBroadcastStarted={() => onNavigate({ kind: 'tab', tab: 'presentations' })} />;
   } else if (tab === 'presentations') {
     content = <PresentationBroadcastTab isAdmin={isAdmin} onClose={onClose}

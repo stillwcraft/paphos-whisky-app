@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 import requests
-from sqlalchemy import and_, exists, or_
+from sqlalchemy import exists
 from sqlalchemy.orm import Session
 
 import models as m
@@ -24,7 +24,6 @@ def cleanup(db: Session, *, current_time: datetime | None = None, batch_size: in
     url, secret, bucket = storage_config()
     timestamp = current_time or datetime.now(timezone.utc)
     event_cutoff = timestamp - timedelta(days=7)
-    report_cutoff = timestamp - timedelta(days=30)
     upload_cutoff = timestamp - timedelta(hours=24)
     failures = 0
     deleted_events = 0
@@ -56,17 +55,10 @@ def cleanup(db: Session, *, current_time: datetime | None = None, batch_size: in
         log.warning("Social media deletion failed: HTTP %s", response.status_code)
         return False
 
-    retained_report = exists().where(and_(
-        m.SocialReport.event_id == m.SocialEvent.id,
-        or_(m.SocialReport.status != "resolved",
-            m.SocialReport.resolved_at.is_(None),
-            m.SocialReport.resolved_at > report_cutoff),
-    ))
     cursor = 0
     while True:
         events = db.query(m.SocialEvent).filter(
             m.SocialEvent.id > cursor, m.SocialEvent.expires_at <= event_cutoff,
-            ~retained_report,
         ).order_by(m.SocialEvent.id).limit(batch_size).all()
         if not events:
             break

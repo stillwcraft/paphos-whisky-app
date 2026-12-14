@@ -112,7 +112,6 @@ export function App() {
   const [presentationRoom, setPresentationRoom] = useState<string | null>(null);
   const [selectedEventId, setSelectedEventId] = useState<number | null>(null);
   const [selectedSocialEventId, setSelectedSocialEventId] = useState<number | null>(null);
-  const [openSocialReports, setOpenSocialReports] = useState(false);
   const [selectedBottleId, setSelectedBottleId] = useState<number | null>(null);
   const [selectedDistilleryId, setSelectedDistilleryId] = useState<number | null>(null);
   const [mapDistilleryId, setMapDistilleryId] = useState<number | null>(null);
@@ -125,11 +124,6 @@ export function App() {
     : activeTab === 'presentations' ? t('presentation.tab') : t(`tabs.${activeTab}`);
   const clearSelectedEvent = useCallback(() => setSelectedEventId(null), []);
   const clearSelectedSocialEvent = useCallback(() => setSelectedSocialEventId(null), []);
-  const clearOpenSocialReports = useCallback(() => setOpenSocialReports(false), []);
-  const showSocialReports = useCallback(() => {
-    setOpenSocialReports(true);
-    setActiveTab('cyprus-map');
-  }, []);
   const clearSelectedBottle = useCallback(() => setSelectedBottleId(null), []);
   const clearSelectedDistillery = useCallback(() => setSelectedDistilleryId(null), []);
   const clearMapDistillery = useCallback(() => setMapDistilleryId(null), []);
@@ -247,8 +241,6 @@ export function App() {
                 initialSocialEventId={selectedSocialEventId}
                 onSocialEventHandled={clearSelectedSocialEvent}
                 onSelectEvent={openEventFromMap}
-                openReports={openSocialReports}
-                onReportsHandled={clearOpenSocialReports}
               />
             </Suspense>
           ) : activeTab === 'map' ? (
@@ -265,7 +257,7 @@ export function App() {
                 onRoute={setActiveTab} onManage={() => setActiveTab('admin')} />
             </Suspense>
           ) : activeTab === 'admin' && isAdmin ? (
-            <AdminTab onOpenSocialReports={showSocialReports}
+            <AdminTab
               onPresentationBroadcastStarted={() => setActiveTab('presentations')} />
           ) : (
             <div className="flex min-h-screen items-center justify-center text-center">

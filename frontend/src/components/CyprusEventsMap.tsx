@@ -13,7 +13,7 @@ import { MINI_APP_URL } from '@/miniAppDeepLinks';
 import { eventEndTime, isEventCurrentOrUpcoming } from '@/helpers/eventTime.ts';
 import { SocialEventCard, type Drink, type SocialEvent, type SocialProfile } from './social/SocialEventCard.tsx';
 import { SocialEventForm, type SocialEventDraft, type SocialEventUpdateDraft } from './social/SocialEventForms.tsx';
-import { SocialAgeGate, SocialChatPanel, SocialReportsPanel, type ChatMessage, type JoinRequest, type Report } from './social/SocialPanels.tsx';
+import { SocialAgeGate, SocialChatPanel, type ChatMessage, type JoinRequest } from './social/SocialPanels.tsx';
 import { SocialApi, SocialApiError } from './social/socialApi.ts';
 import { CyprusMapLoading } from './CyprusMapLoading.tsx';
 import { CyprusWeatherLayer } from './CyprusWeatherLayer.tsx';
@@ -444,16 +444,12 @@ export function CyprusEventsMap({
   initialSocialEventId,
   onSocialEventHandled,
   onSelectEvent,
-  openReports,
-  onReportsHandled,
   onDetailClosed,
 }: {
   isAdmin: boolean;
   initialSocialEventId: number | null;
   onSocialEventHandled: () => void;
   onSelectEvent: (eventId: number) => void;
-  openReports: boolean;
-  onReportsHandled: () => void;
   onDetailClosed?: () => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -482,12 +478,11 @@ export function CyprusEventsMap({
   );
   const [selected, setSelected] = useState<PositionedEvent | null>(null);
   const [selectedSocialId, setSelectedSocialId] = useState<number | null>(null);
-  const [panel, setPanel] = useState<'age' | 'create' | 'edit' | 'chat' | 'reports' | null>(null);
+  const [panel, setPanel] = useState<'age' | 'create' | 'edit' | 'chat' | null>(null);
   const [friends, setFriends] = useState<SocialProfile[]>([]);
   const [profile, setProfile] = useState<SocialProfile | null>(() => cyprusMapCache.getProfile(userId) ?? null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [joinRequests, setJoinRequests] = useState<JoinRequest[]>([]);
-  const [reports, setReports] = useState<Report[]>([]);
   const [socialError, setSocialError] = useState<string | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
   const [socialNotice, setSocialNotice] = useState<string | null>(null);
@@ -761,22 +756,6 @@ export function CyprusEventsMap({
     });
   };
 
-  useEffect(() => {
-    if (!api || !openReports || !isAdmin) return;
-    let active = true;
-    void api.reports().then((items) => {
-      if (!active) return;
-      setReports(items);
-      setPanel('reports');
-      onReportsHandled();
-    }).catch((reason: unknown) => {
-      if (!active) return;
-      setSocialError(reason instanceof Error ? reason.message : t('social.error'));
-      onReportsHandled();
-    });
-    return () => { active = false; };
-  }, [api, openReports, isAdmin, onReportsHandled, t]);
-
   const run = async (action: () => Promise<void>) => {
     if (busyRef.current) return false;
     busyRef.current = true;
@@ -1027,7 +1006,6 @@ export function CyprusEventsMap({
             }); }}
             onShare={() => share(selectedSocial)}
             onChat={() => openChat(selectedSocial)}
-            onReport={(reason) => { if (api) void run(async () => { await api.report(selectedSocial.id, reason); setSocialNotice(t('social.report_sent')); }); }}
             onBlock={() => { if (api) void run(async () => { await api.blockEvent(selectedSocial.id); setSelectedSocialId(null); setSocialDetail(null); await reloadSocial(false); }); }}
             canManage={isAdmin}
             onEdit={() => { setSocialError(null); setPanel('edit'); }}
@@ -1120,24 +1098,6 @@ export function CyprusEventsMap({
             setJoinRequests(await api.joinRequests(selectedSocial.id));
             await reloadSocial();
             if (result.notification_status !== 'sent') setSocialNotice(t('social.join_notification_failed'));
-          })}
-        />
-      )}
-      {panel === 'reports' && api && (
-        <SocialReportsPanel
-          reports={reports}
-          busy={busy}
-          error={socialError}
-          onClose={() => { setPanel(null); setSocialError(null); }}
-          onVerify={(id) => void run(async () => { await api.verify(id); setSocialNotice(t('social.profile_verified')); })}
-          onHide={(id) => void run(async () => {
-            await api.hideEvent(id);
-            setReports(await api.reports());
-            await reloadSocial(false);
-          })}
-          onResolve={(id) => void run(async () => {
-            await api.resolveReport(id);
-            setReports(await api.reports());
           })}
         />
       )}

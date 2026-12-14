@@ -53,19 +53,9 @@ class SocialCleanupTest(unittest.TestCase):
         db.flush()
         return event
 
-    def test_retention_reports_avatars_and_unused_uploads(self):
+    def test_retention_avatars_and_unused_uploads(self):
         with self.Session() as db:
             expired = self.add_event(db, "event/expired.jpg")
-            pending = self.add_event(db, "event/pending.jpg", age_days=40)
-            db.add(models.SocialReport(event_id=pending.id, reporter_id=2, category="spam", status="open"))
-            recent_report = self.add_event(db, "event/recentreport.jpg", age_days=40)
-            db.add(models.SocialReport(
-                event_id=recent_report.id, reporter_id=2, category="spam", status="resolved",
-                resolved_at=self.timestamp - timedelta(days=2)))
-            old_report = self.add_event(db, "event/oldreport.jpg", age_days=40)
-            db.add(models.SocialReport(
-                event_id=old_report.id, reporter_id=2, category="spam", status="resolved",
-                resolved_at=self.timestamp - timedelta(days=31)))
             active = self.add_event(db, "event/active.jpg", age_days=1)
             self.add_media(db, "avatar/current.jpg")
             db.add(models.SocialProfile(telegram_id=1, display_name="Owner", avatar_key="avatar/current.jpg"))
@@ -73,31 +63,21 @@ class SocialCleanupTest(unittest.TestCase):
             self.add_media(db, "event/abandoned.jpg")
             self.add_media(db, "event/newupload.jpg", age_days=0)
             db.commit()
-            expired_id, pending_id, recent_id, old_id, active_id = (
-                expired.id, pending.id, recent_report.id, old_report.id, active.id)
+            expired_id, active_id = expired.id, active.id
 
         with patch("social_cleanup.requests.delete", return_value=Mock(status_code=200)) as delete:
             with self.Session() as db:
-                self.assertEqual(cleanup(db, current_time=self.timestamp, batch_size=1), (2, 2, 0))
+                self.assertEqual(cleanup(db, current_time=self.timestamp, batch_size=1), (1, 2, 0))
                 self.assertIsNone(db.get(models.SocialEvent, expired_id))
-                self.assertIsNone(db.get(models.SocialEvent, old_id))
-                self.assertIsNone(db.query(models.SocialReport).filter_by(event_id=old_id).first())
-                self.assertIsNotNone(db.get(models.SocialEvent, pending_id))
-                self.assertIsNotNone(db.get(models.SocialEvent, recent_id))
                 self.assertIsNotNone(db.get(models.SocialEvent, active_id))
                 self.assertIsNotNone(db.get(models.SocialMedia, "avatar/current.jpg"))
                 self.assertIsNotNone(db.get(models.SocialMedia, "event/newupload.jpg"))
-                self.assertEqual(delete.call_count, 4)
+                self.assertEqual(delete.call_count, 3)
                 self.assertTrue(all("fake-test-key" not in call.args[0] for call in delete.call_args_list))
                 self.assertTrue(all(call.kwargs["json"]["prefixes"][0].endswith(".jpg")
                                     for call in delete.call_args_list))
                 self.assertTrue(all(call.args[0].endswith("/storage/v1/object/social")
                                     for call in delete.call_args_list))
-                report = db.query(models.SocialReport).filter_by(event_id=pending_id).one()
-                report.status = "resolved"
-                report.resolved_at = self.timestamp - timedelta(days=31)
-                db.commit()
-                self.assertEqual(cleanup(db, current_time=self.timestamp), (1, 0, 0))
 
     def test_storage_failure_retries_without_dropping_records(self):
         with self.Session() as db:
