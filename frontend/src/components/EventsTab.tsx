@@ -8,7 +8,7 @@ import { localizedApiUrl } from '@/localization.ts';
 import { BottleTagChart } from '@/components/LazyBottleTagChart.tsx';
 import { BottleReviewOverlay } from '@/components/BottleReviewOverlay.tsx';
 import { normalizePaginatedResponse, paginatedUrl, type PaginatedResponse, useInfiniteScroll } from '@/pagination.ts';
-import { EventMediaCard } from '@/components/EventMediaCard.tsx';
+import { EventMediaCard, StoryViewer } from '@/components/EventMediaCard.tsx';
 import { eventsCacheKey } from '@/eventsCache.ts';
 import { EVENT_DURATION_MS, getTimelineTargetIndex } from '@/helpers/eventTime.ts';
 
@@ -773,6 +773,7 @@ function LocalizedEventsTab({
   const timelineScrollTimerRef = useRef<number | null>(null);
   const virtualWindowFrameRef = useRef<number | null>(null);
   const [focusedEventId, setFocusedEventId] = useState<number | null>(null);
+  const [storyViewer, setStoryViewer] = useState<{ title: string; mediaUrl: string } | null>(null);
   const [virtualCenterIndex, setVirtualCenterIndex] = useState<number | null>(null);
   const restoreIndexRef = useRef<number | undefined>(undefined);
   const introStartedRef = useRef(false);
@@ -1002,14 +1003,28 @@ function LocalizedEventsTab({
     }
   }, [eventDetails, fetchEventDetail]);
 
+  // A deep link to a story/video/GIF event opens it fullscreen, exactly like tapping its card.
+  const openLinkedEvent = useCallback(async (eventId: number) => {
+    try {
+      const detail = await fetchEventDetail(eventId);
+      if (detail.media_url) {
+        setStoryViewer({ title: detail.title, mediaUrl: detail.media_url });
+        return;
+      }
+    } catch {
+      // Fall through: openEventDetails reports the error in the usual way.
+    }
+    void openEventDetails(eventId);
+  }, [fetchEventDetail, openEventDetails]);
+
   useEffect(() => {
     if (selectedEventId === null) {
       return;
     }
 
-    void openEventDetails(selectedEventId);
+    void openLinkedEvent(selectedEventId);
     onSelectedEventHandled?.();
-  }, [onSelectedEventHandled, openEventDetails, selectedEventId]);
+  }, [onSelectedEventHandled, openLinkedEvent, selectedEventId]);
 
   const refreshEventCounts = useCallback(async (eventId: number) => {
     try {
@@ -1206,6 +1221,13 @@ function LocalizedEventsTab({
 
   return (
     <section className="mx-auto w-full max-w-md pb-6 pt-[env(safe-area-inset-top)]">
+      {storyViewer && (
+        <StoryViewer
+          mediaUrl={storyViewer.mediaUrl}
+          onClose={() => { setStoryViewer(null); onDetailClosed?.(); }}
+          title={storyViewer.title}
+        />
+      )}
       {feedback && <p className="mx-5 mb-5 rounded-xl border border-red-400/30 bg-red-400/10 px-4 py-3 text-sm text-red-300">{feedback.message}</p>}
 
       {isLoading ? (

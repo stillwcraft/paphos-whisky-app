@@ -57,8 +57,10 @@
   @keyframes breathe { 50% { opacity: .75; transform: translateZ(0) scale(1.06) } }
   @keyframes draw    { to { stroke-dashoffset: 0 } }
   @keyframes rise    { from { opacity: 0; transform: translateY(34px) } to { opacity: 1; transform: none } }
-  @keyframes pop     { from { opacity: 0; transform: translateY(70px) scale(.82); filter: blur(14px) }
-                       to   { opacity: 1; transform: none; filter: blur(0) } }
+  /* Без blur в анимации: размытие внутри группы с фильтром заставляло браузер на каждом кадре
+     перерисовывать фильтр заново — на слайдах с несколькими числами экран мигал. */
+  @keyframes pop     { from { opacity: 0; transform: translateY(70px) scale(.82) }
+                       to   { opacity: 1; transform: none } }
   @keyframes grow    { from { opacity: 0; transform: scaleX(0) } to { opacity: 1; transform: none } }
   @keyframes shine   { from { transform: translateX(0) } 45%, to { transform: translateX(1600px) } }
   @keyframes float   { 0% { opacity: 0; transform: translateY(0) }
@@ -95,7 +97,8 @@
       <stop offset="0" stop-color="#c8915c" stop-opacity="0"/><stop offset=".35" stop-color="#c8915c"/>
       <stop offset=".65" stop-color="#c8915c"/><stop offset="1" stop-color="#c8915c" stop-opacity="0"/>
     </linearGradient>
-    <filter id="fDepth" filterUnits="userSpaceOnUse" x="0" y="400" width="1125" height="1500">
+    <!-- Область фильтра — по размеру самих цифр, а не на весь холст: слайды с несколькими числами дешевле в разы -->
+    <filter id="fDepth" x="-25%" y="-25%" width="150%" height="150%">
       <feDropShadow dx="0" dy="14" stdDeviation="12" flood-color="#000" flood-opacity=".6"/>
       <feDropShadow dx="0" dy="0"  stdDeviation="20" flood-color="#e59a48" flood-opacity=".35"/>
     </filter>

@@ -33,6 +33,39 @@ function StoryFrame({ url, interactive, title }: { url: string; interactive: boo
   );
 }
 
+/** Fullscreen viewer for a story, video or GIF. Used by the card and by deep links. */
+export function StoryViewer({ title, mediaUrl, onClose }: { title: string; mediaUrl: string; onClose: () => void }) {
+  const { t } = useTranslation();
+  const kind = eventMediaKind(mediaUrl);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  return createPortal(
+    <div className="fixed inset-0 z-[60] bg-[#0f0c08]" role="dialog" aria-modal="true" aria-label={title}>
+      {kind === 'html' && <StoryFrame interactive title={title} url={mediaUrl} />}
+      {kind === 'video' && (
+        <video aria-label={title} autoPlay className="h-full w-full object-contain" controls loop playsInline src={mediaUrl} />
+      )}
+      {(kind === 'gif' || kind === 'image') && (
+        <img alt={title} className="h-full w-full object-contain" src={mediaUrl} />
+      )}
+      <button
+        aria-label={t('event.close_panel')}
+        className="absolute right-3 top-[calc(0.75rem+env(safe-area-inset-top))] flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-xl text-white backdrop-blur-sm"
+        onClick={onClose}
+        type="button"
+      >
+        ✕
+      </button>
+    </div>,
+    document.body,
+  );
+}
+
 /** Event card that shows a story (interactive HTML page), a video or a GIF instead of the usual photo gallery. */
 export function EventMediaCard({
   title,
@@ -80,13 +113,6 @@ export function EventMediaCard({
     }
   }, [isFocused]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setIsOpen(false); };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [isOpen]);
-
   return (
     <article ref={cardRef} className={`${CARD_HEIGHT} relative w-full overflow-hidden rounded-2xl bg-[#0f0c08] shadow-xl shadow-black/20`}>
       {isVisible && kind === 'video' && (
@@ -124,20 +150,7 @@ export function EventMediaCard({
           </button>
         </>
       )}
-      {isOpen && createPortal(
-        <div className="fixed inset-0 z-[60] bg-[#0f0c08]" role="dialog" aria-modal="true" aria-label={title}>
-          <StoryFrame interactive title={title} url={mediaUrl} />
-          <button
-            aria-label={t('event.close_panel')}
-            className="absolute right-3 top-[calc(0.75rem+env(safe-area-inset-top))] flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-xl text-white backdrop-blur-sm"
-            onClick={() => setIsOpen(false)}
-            type="button"
-          >
-            ✕
-          </button>
-        </div>,
-        document.body,
-      )}
+      {isOpen && <StoryViewer mediaUrl={mediaUrl} onClose={() => setIsOpen(false)} title={title} />}
     </article>
   );
 }
