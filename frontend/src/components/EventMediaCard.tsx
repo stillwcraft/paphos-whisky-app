@@ -38,7 +38,9 @@ export function EventMediaCard({
   title,
   mediaUrl,
   timelineRootRef,
+  isFocused,
 }: {
+  isFocused: boolean;
   title: string;
   mediaUrl: string;
   timelineRootRef: RefObject<HTMLDivElement>;
@@ -47,6 +49,10 @@ export function EventMediaCard({
   const cardRef = useRef<HTMLElement>(null);
   const [isVisible, setIsVisible] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
+  const [showControls, setShowControls] = useState(false);
+  // Bumped every time the card gains focus so GIFs and stories remount and start from the beginning.
+  const [restartKey, setRestartKey] = useState(0);
+  const videoRef = useRef<HTMLVideoElement>(null);
   const kind = eventMediaKind(mediaUrl);
 
   useEffect(() => {
@@ -61,6 +67,20 @@ export function EventMediaCard({
   }, [timelineRootRef]);
 
   useEffect(() => {
+    const video = videoRef.current;
+    if (isFocused) {
+      setRestartKey((current) => current + 1);
+      if (video) {
+        video.currentTime = 0;
+        void video.play().catch(() => undefined);
+      }
+    } else {
+      video?.pause();
+      setShowControls(false);
+    }
+  }, [isFocused]);
+
+  useEffect(() => {
     if (!isOpen) return;
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setIsOpen(false); };
     document.addEventListener('keydown', onKey);
@@ -70,15 +90,28 @@ export function EventMediaCard({
   return (
     <article ref={cardRef} className={`${CARD_HEIGHT} relative w-full overflow-hidden rounded-2xl bg-[#0f0c08] shadow-xl shadow-black/20`}>
       {isVisible && kind === 'video' && (
-        <video aria-label={title} autoPlay className="h-full w-full object-cover" loop muted playsInline preload="metadata" src={mediaUrl} />
+        <video
+          ref={videoRef}
+          aria-label={title}
+          autoPlay={isFocused}
+          className="h-full w-full object-cover"
+          controls={showControls}
+          loop
+          muted
+          onClick={() => setShowControls(true)}
+          playsInline
+          preload="metadata"
+          src={mediaUrl}
+        />
       )}
       {isVisible && (kind === 'gif' || kind === 'image') && (
-        <img alt={title} className="h-full w-full object-cover" decoding="async" src={mediaUrl} />
+        <img key={restartKey} alt={title} className="h-full w-full object-cover" decoding="async" src={mediaUrl} />
       )}
-      {isVisible && kind === 'html' && (
+      {/* The preview is unmounted while the fullscreen copy plays, so two animated pages never render at once. */}
+      {isVisible && !isOpen && kind === 'html' && (
         <>
           {/* Preview is non-interactive so vertical swipes keep scrolling the timeline. */}
-          <StoryFrame interactive={false} title={title} url={mediaUrl} />
+          <StoryFrame key={restartKey} interactive={false} title={title} url={mediaUrl} />
           <button
             aria-label={t('event.open_story')}
             className="absolute inset-0 z-10 flex items-end justify-center pb-5"

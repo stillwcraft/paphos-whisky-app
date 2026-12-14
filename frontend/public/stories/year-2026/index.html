@@ -32,7 +32,15 @@
   .scene { visibility: hidden; }
   .play .scene { visibility: visible; }
 
-  .play #halo { animation: fade 1.6s ease-out both, breathe 6s ease-in-out 3s infinite; transform-origin: 562px 985px; }
+  /* Золотое свечение — отдельный HTML-слой под SVG: его композитит GPU, поэтому нет перерисовки
+     огромного градиента на каждом кадре (она давала мигающие квадраты во вложенных WebView). */
+  #halo {
+    position: fixed; left: 0; top: 0; width: 0; height: 0; pointer-events: none; opacity: 0;
+    background: radial-gradient(ellipse closest-side, rgba(99,64,28,.85) 0, rgba(67,43,20,.6) 45%, rgba(24,17,9,0) 100%);
+    will-change: opacity, transform; backface-visibility: hidden; transform: translateZ(0);
+  }
+  #halo.play { animation: fade 1.6s ease-out both, breathe 6s ease-in-out 3s infinite; }
+  .paused #halo { animation-play-state: paused; }
   .draw { stroke-dasharray: 1; stroke-dashoffset: 1; }
   .play .draw { animation: draw 1.4s cubic-bezier(.6,0,.3,1) var(--d, .2s) forwards; }
   .rise { animation: rise .9s cubic-bezier(.2,.7,.2,1) var(--d, 0s) both; }
@@ -46,7 +54,7 @@
   .paused #poster * { animation-play-state: paused !important; }
 
   @keyframes fade    { from { opacity: 0 } to { opacity: 1 } }
-  @keyframes breathe { 50% { opacity: .75; transform: scale(1.06) } }
+  @keyframes breathe { 50% { opacity: .75; transform: translateZ(0) scale(1.06) } }
   @keyframes draw    { to { stroke-dashoffset: 0 } }
   @keyframes rise    { from { opacity: 0; transform: translateY(34px) } to { opacity: 1; transform: none } }
   @keyframes pop     { from { opacity: 0; transform: translateY(70px) scale(.82); filter: blur(14px) }
@@ -66,13 +74,9 @@
 <body>
 
 <!-- Холст в координатах оригиналов: 1125 × 2000 -->
+<div id="halo"></div>
 <svg id="poster" viewBox="0 0 1125 2000" preserveAspectRatio="xMidYMid meet" role="img" aria-live="polite">
   <defs>
-    <radialGradient id="gHalo">
-      <stop offset="0"   stop-color="#63401c" stop-opacity=".85"/>
-      <stop offset=".45" stop-color="#432b14" stop-opacity=".6"/>
-      <stop offset="1"   stop-color="#181109" stop-opacity="0"/>
-    </radialGradient>
     <linearGradient id="gEdge" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0"   stop-color="#fff0d4"/>
       <stop offset=".4"  stop-color="#b9783f"/>
@@ -98,9 +102,7 @@
   </defs>
 
   <!-- Общий фон -->
-  <rect x="-2000" y="-2000" width="5125" height="6000" fill="#0f0c08"/>
   <g class="scene">
-    <ellipse id="halo" cx="562" cy="985" rx="760" ry="900" fill="url(#gHalo)"/>
     <g id="embers" fill="#f0b870"></g>
 
     <!-- Общая шапка: логотип и название клуба -->
@@ -369,6 +371,18 @@ function name(str, x1, x2, y, d) {
 /* ---------- Режим сториз ---------- */
 
 const svg = document.getElementById('poster');
+const halo = document.getElementById('halo');
+// Совмещаем свечение с эллипсом в координатах холста 1125×2000 (центр 562,985; радиусы 760×900)
+function layoutHalo() {
+  const k = Math.min(innerWidth / 1125, innerHeight / 2000);
+  const ox = (innerWidth - 1125 * k) / 2, oy = (innerHeight - 2000 * k) / 2;
+  halo.style.width = 1520 * k + 'px';
+  halo.style.height = 1800 * k + 'px';
+  halo.style.left = ox + (562 - 760) * k + 'px';
+  halo.style.top = oy + (985 - 900) * k + 'px';
+}
+layoutHalo();
+addEventListener('resize', layoutHalo);
 const slideBox = document.getElementById('slide');
 const root = document.documentElement;
 const bars = SLIDES.map(() => document.getElementById('bars').appendChild(document.createElement('i')).appendChild(document.createElement('b')));
@@ -498,6 +512,7 @@ Promise.race([
   const wanted = Number(new URLSearchParams(location.search).get('slide')) || 1;
   show(Math.min(Math.max(wanted, 1), SLIDES.length) - 1);
   svg.classList.add('play');
+  halo.classList.add('play');
   started = true;
   requestAnimationFrame(tick);
 });

@@ -926,6 +926,14 @@ function LocalizedEventsTab({
     setGalleryResetRevision((current) => current + 1);
   };
 
+  // Without any scroll yet (e.g. the opening card is already centered) nothing is focused, so media would not start.
+  useEffect(() => {
+    if (focusedEventId !== null || !hasEvents) return;
+    const timer = window.setTimeout(resetFocusedGallery, 200);
+    return () => window.clearTimeout(timer);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusedEventId, hasEvents, centerIndex]);
+
   const handleTimelineScroll = () => {
     if (virtualWindowFrameRef.current === null) {
       virtualWindowFrameRef.current = window.requestAnimationFrame(() => {
@@ -1227,7 +1235,7 @@ function LocalizedEventsTab({
               <li key={event.id} data-event-id={event.id} data-event-index={firstIndex + index} className="snap-center snap-always">
                 {Math.abs(firstIndex + index - centerIndex) <= 2 ? (
                   event.media_url ? (
-                    <EventMediaCard mediaUrl={event.media_url} timelineRootRef={timelineRef} title={event.title} />
+                    <EventMediaCard isFocused={focusedEventId === event.id} mediaUrl={event.media_url} timelineRootRef={timelineRef} title={event.title} />
                   ) : <EventGalleryCard
                     event={{ ...event, bottles: eventDetails[event.id]?.bottles }}
                     isFocused={focusedEventId === event.id}
