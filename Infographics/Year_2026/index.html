@@ -278,9 +278,11 @@ function digits(list, d = .5, shineDelay = 2.2) {
   });
   // блик, обрезанный по форме цифр
   const m = 'm' + (++uid);
-  return `<defs>${defs}<mask id="${m}" maskUnits="userSpaceOnUse" x="0" y="0" width="1125" height="2000">${mask}</mask></defs>
+  // Блик режем clipPath, а не mask + mix-blend-mode: маска на весь холст (1125×2000) на каждом кадре и режим screen
+  // заставляли браузер перерисовывать слой целиком, из-за чего мигала шапка со слайдами с несколькими числами.
+  return `<defs>${defs}<clipPath id="${m}">${mask}</clipPath></defs>
     <g filter="url(#fDepth)">${body}</g>
-    <g mask="url(#${m})" style="mix-blend-mode:screen"><g class="shine" style="--d:${shineDelay}s">
+    <g clip-path="url(#${m})"><g class="shine" style="--d:${shineDelay}s">
       <polygon points="-260,${top - 40} -100,${top - 40} -360,${bottom + 40} -520,${bottom + 40}" fill="url(#gShine)"/></g></g>`;
 }
 

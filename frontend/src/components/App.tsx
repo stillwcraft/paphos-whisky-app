@@ -63,10 +63,10 @@ function Footer({ activeTab, onTabChange, isAdmin, showArticlesTab }: FooterProp
   const { t } = useTranslation();
   const visibleTabs = [
     tabs[0],
-    cyprusMapTab,
     ...(showArticlesTab ? [articlesTab] : []),
     ...tabs.slice(1),
     presentationsTab,
+    cyprusMapTab,
     ...(isAdmin ? [adminTab] : []),
   ];
 
