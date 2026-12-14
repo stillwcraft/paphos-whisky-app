@@ -11,13 +11,14 @@ from urllib.parse import parse_qsl
 
 import requests
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, status
+from fastapi.responses import HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
 from security import install_security, rate_limit
 from sqlalchemy import case, func, inspect, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 import models
 from card_generator import CardGenerationError, ReviewCardData, render_review_card
@@ -123,7 +124,7 @@ def ensure_event_schema() -> None:
             connection.execute(
                 text("ALTER TABLE events ADD COLUMN distillery_id INTEGER")
             )
-        for column_name in ("image_url_left", "image_url_right"):
+        for column_name in ("image_url_left", "image_url_right", "media_url"):
             if column_name not in event_columns:
                 connection.execute(
                     text(f"ALTER TABLE events ADD COLUMN {column_name} VARCHAR")
@@ -1002,9 +1003,22 @@ class EventCreate(BaseModel):
     image_url_left: Optional[str] = None
     image_url: Optional[str] = None
     image_url_right: Optional[str] = None
+    media_url: Optional[str] = None
     has_samples: bool = False
     show_participants: bool = True
     bottle_ids: List[int] = Field(default_factory=list)
+
+    @field_validator("media_url")
+    @classmethod
+    def validate_media_url(cls, value: Optional[str]) -> Optional[str]:
+        value = (value or "").strip()
+        if not value:
+            return None
+        if value.startswith("/") and not value.startswith("//"):
+            return value
+        if value.startswith("https://"):
+            return value
+        raise ValueError("media_url must be an https:// URL or a /path on this site")
 
     @model_validator(mode="after")
     def validate_coordinates(self):
@@ -1143,6 +1157,7 @@ class EventDetailResponse(BaseModel):
     image_url_left: Optional[str] = None
     image_url: Optional[str] = None
     image_url_right: Optional[str] = None
+    media_url: Optional[str] = None
     has_samples: bool = False
     show_participants: bool = True
     registered_count: int
@@ -1173,6 +1188,7 @@ class EventSummaryResponse(BaseModel):
     image_url_left: Optional[str] = None
     image_url: Optional[str] = None
     image_url_right: Optional[str] = None
+    media_url: Optional[str] = None
     has_samples: bool = False
     show_participants: bool = True
     registered_count: int
@@ -1458,6 +1474,7 @@ def build_event_response(
         image_url_left=event.image_url_left,
         image_url=event.image_url,
         image_url_right=event.image_url_right,
+        media_url=event.media_url,
         has_samples=event.has_samples,
         show_participants=event.show_participants,
         registered_count=int(registered_count),
@@ -1494,6 +1511,7 @@ def build_event_summary_response(
         image_url_left=event.image_url_left,
         image_url=event.image_url,
         image_url_right=event.image_url_right,
+        media_url=event.media_url,
         has_samples=event.has_samples,
         show_participants=event.show_participants,
         registered_count=int(registered_count),
@@ -2019,6 +2037,81 @@ def get_event_detail(
         registered_count=registered_count,
         samples_count=samples_count,
         bottles=load_event_bottles(event.id, db),
+    )
+
+
+MAX_STORY_BYTES = 2 * 1024 * 1024
+
+
+class StoryUpload(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    html: str = Field(min_length=1)
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("name must not be empty")
+        return value
+
+    @field_validator("html")
+    @classmethod
+    def validate_html(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > MAX_STORY_BYTES:
+            raise ValueError("HTML file is too large (max 2 MB)")
+        if "<html" not in value[:4096].lower() and "<!doctype" not in value[:4096].lower():
+            raise ValueError("File does not look like an HTML page")
+        return value
+
+
+@app.get("/api/admin/stories")
+def list_event_stories(
+    db: Session = Depends(get_db),
+    _: TelegramAuthContext = Depends(require_admin),
+):
+    rows = db.query(models.EventStory.id, models.EventStory.name, models.EventStory.created_at).order_by(
+        models.EventStory.created_at.desc()
+    ).all()
+    return [{"id": r.id, "name": r.name, "path": f"/api/stories/{r.id}"} for r in rows]
+
+
+@app.post("/api/admin/stories", status_code=status.HTTP_201_CREATED)
+def upload_event_story(
+    data: StoryUpload,
+    db: Session = Depends(get_db),
+    _: TelegramAuthContext = Depends(require_admin),
+):
+    story = models.EventStory(name=data.name, html=data.html)
+    db.add(story)
+    db.commit()
+    return {"id": story.id, "name": story.name, "path": f"/api/stories/{story.id}"}
+
+
+@app.delete("/api/admin/stories/{story_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_event_story(
+    story_id: str,
+    db: Session = Depends(get_db),
+    _: TelegramAuthContext = Depends(require_admin),
+):
+    story = db.get(models.EventStory, story_id)
+    if story is None:
+        raise HTTPException(status_code=404, detail="Story not found")
+    if db.query(models.Event.id).filter(models.Event.media_url.like(f"%/api/stories/{story_id}")).first():
+        raise HTTPException(status_code=409, detail="Story is used by an event; remove it from the event first")
+    db.delete(story)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.get("/api/stories/{story_id}", response_class=HTMLResponse)
+def get_event_story(story_id: str, db: Session = Depends(get_db)):
+    story = db.get(models.EventStory, story_id)
+    if story is None:
+        raise HTTPException(status_code=404, detail="Story not found")
+    return HTMLResponse(
+        story.html,
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=300"},
     )
 
 

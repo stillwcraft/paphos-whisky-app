@@ -253,6 +253,20 @@ class EventBottleTest(unittest.TestCase):
         self.assertEqual(build_event_response(self.event).location, "Paphos Whisky Club")
         self.assertEqual(build_event_summary_response(self.event).location, "Paphos Whisky Club")
 
+    def test_event_media_url_is_validated_and_returned(self):
+        payload = {"title": "Story", "date": "2026-12-31T20:00", "price": 0}
+        for good in ("/stories/year-2026/index.html", "https://example.com/a.mp4"):
+            self.assertEqual(EventCreate(**payload, media_url=good).media_url, good)
+        self.assertIsNone(EventCreate(**payload, media_url="  ").media_url)
+        for bad in ("http://example.com/a.gif", "//evil.example/x.html", "javascript:alert(1)"):
+            with self.assertRaises(ValidationError):
+                EventCreate(**payload, media_url=bad)
+
+        self.event.media_url = "/stories/year-2026/index.html"
+        self.db.commit()
+        self.assertEqual(build_event_response(self.event).media_url, self.event.media_url)
+        self.assertEqual(build_event_summary_response(self.event).media_url, self.event.media_url)
+
     def test_event_location_defaults_to_none_for_existing_events(self):
         self.assertIsNone(build_event_response(self.event).location)
         self.assertIsNone(build_event_summary_response(self.event).location)

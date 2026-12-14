@@ -1,0 +1,110 @@
+import { useEffect, useRef, useState, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
+import { eventMediaKind } from '@/storyPresets.ts';
+
+const CARD_HEIGHT = 'h-[calc(100dvh-7rem)] min-h-[24rem]';
+
+function storySrc(url: string, language: string): string {
+  const resolved = new URL(url, window.location.origin);
+  resolved.searchParams.set('lang', language.slice(0, 2));
+  return resolved.toString();
+}
+
+// Same-origin stories (bundled in /stories) may use localStorage; external pages stay fully sandboxed.
+function sandboxFor(url: string): string {
+  const sameOrigin = new URL(url, window.location.origin).origin === window.location.origin;
+  return sameOrigin ? 'allow-scripts allow-same-origin' : 'allow-scripts';
+}
+
+function StoryFrame({ url, interactive, title }: { url: string; interactive: boolean; title: string }) {
+  const { i18n } = useTranslation();
+  return (
+    <iframe
+      className="h-full w-full border-0 bg-[#0f0c08]"
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      sandbox={sandboxFor(url)}
+      src={storySrc(url, i18n.language)}
+      style={interactive ? undefined : { pointerEvents: 'none' }}
+      tabIndex={interactive ? 0 : -1}
+      title={title}
+    />
+  );
+}
+
+/** Event card that shows a story (interactive HTML page), a video or a GIF instead of the usual photo gallery. */
+export function EventMediaCard({
+  title,
+  mediaUrl,
+  timelineRootRef,
+}: {
+  title: string;
+  mediaUrl: string;
+  timelineRootRef: RefObject<HTMLDivElement>;
+}) {
+  const { t } = useTranslation();
+  const cardRef = useRef<HTMLElement>(null);
+  const [isVisible, setIsVisible] = useState(false);
+  const [isOpen, setIsOpen] = useState(false);
+  const kind = eventMediaKind(mediaUrl);
+
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!card) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setIsVisible(entry.isIntersecting),
+      { root: timelineRootRef.current, rootMargin: '50% 0px', threshold: 0 },
+    );
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [timelineRootRef]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setIsOpen(false); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [isOpen]);
+
+  return (
+    <article ref={cardRef} className={`${CARD_HEIGHT} relative w-full overflow-hidden rounded-2xl bg-[#0f0c08] shadow-xl shadow-black/20`}>
+      {isVisible && kind === 'video' && (
+        <video aria-label={title} autoPlay className="h-full w-full object-cover" loop muted playsInline preload="metadata" src={mediaUrl} />
+      )}
+      {isVisible && (kind === 'gif' || kind === 'image') && (
+        <img alt={title} className="h-full w-full object-cover" decoding="async" src={mediaUrl} />
+      )}
+      {isVisible && kind === 'html' && (
+        <>
+          {/* Preview is non-interactive so vertical swipes keep scrolling the timeline. */}
+          <StoryFrame interactive={false} title={title} url={mediaUrl} />
+          <button
+            aria-label={t('event.open_story')}
+            className="absolute inset-0 z-10 flex items-end justify-center pb-5"
+            onClick={() => setIsOpen(true)}
+            type="button"
+          >
+            <span className="rounded-full bg-black/55 px-4 py-2 text-sm font-semibold text-[#E9C795] backdrop-blur-sm">
+              ▶ {t('event.open_story')}
+            </span>
+          </button>
+        </>
+      )}
+      {isOpen && createPortal(
+        <div className="fixed inset-0 z-[60] bg-[#0f0c08]" role="dialog" aria-modal="true" aria-label={title}>
+          <StoryFrame interactive title={title} url={mediaUrl} />
+          <button
+            aria-label={t('event.close_panel')}
+            className="absolute right-3 top-[calc(0.75rem+env(safe-area-inset-top))] flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-xl text-white backdrop-blur-sm"
+            onClick={() => setIsOpen(false)}
+            type="button"
+          >
+            ✕
+          </button>
+        </div>,
+        document.body,
+      )}
+    </article>
+  );
+}

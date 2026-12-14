@@ -62,6 +62,7 @@ class Event(Base):
     image_url_left = Column(String, nullable=True)
     image_url = Column(String, nullable=True)
     image_url_right = Column(String, nullable=True)
+    media_url = Column(String, nullable=True)  # story HTML / video / GIF shown instead of the usual card
     has_samples = Column(Boolean, default=False, nullable=False)
     show_participants = Column(Boolean, default=True, nullable=False)
     bottles = relationship(
@@ -394,3 +395,12 @@ class UserReviewTag(Base):
         overlaps="tags",
     )
     tasting_tag = relationship("TastingTag", overlaps="tags")
+
+
+class EventStory(Base):
+    """Interactive HTML story uploaded by the admin and shown as an event card."""
+    __tablename__ = "event_stories"
+    id = Column(String(32), primary_key=True, default=lambda: uuid4().hex)
+    name = Column(String(200), nullable=False)
+    html = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))

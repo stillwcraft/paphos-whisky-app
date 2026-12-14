@@ -7,6 +7,7 @@ import { clearEventsCache } from '@/eventsCache.ts';
 import { normalizePaginatedResponse, paginatedUrl, type PaginatedResponse, useInfiniteScroll } from '@/pagination.ts';
 import { AdminArticles } from '@/components/AdminArticles.tsx';
 import { MINI_APP_URL } from '@/miniAppDeepLinks';
+import { eventMediaKind, STORY_PRESETS, storyLabel } from '@/storyPresets.ts';
 
 const API_URL = 'https://paphos-whisky-api.onrender.com';
 const AdminPresentationsPanel = lazy(() => import('@/components/presentation/AdminPresentationsPanel').then(
@@ -26,7 +27,7 @@ type EventItem = {
   date: string; location: string | null; description: string; description_i18n?: I18nResponse; price: number;
   latitude: number | null; longitude: number | null;
   samples_price: number | null; image_url_left: string | null; image_url: string | null;
-  image_url_right: string | null; has_samples: boolean;
+  image_url_right: string | null; media_url?: string | null; has_samples: boolean;
   distillery_id: number | null; distillery_logo_url: string | null; event_date_formatted: string;
   show_participants: boolean; registered_count: number; samples_count: number;
   bottles?: Array<Pick<Bottle, 'id'>>;
@@ -56,8 +57,10 @@ type EventForm = {
   description_i18n: I18nString; price: number; samples_price: number | null;
   distillery_id: number | null;
   image_url_left: string | null; image_url: string | null; image_url_right: string | null;
+  media_url: string | null;
   has_samples: boolean; show_participants: boolean; bottle_ids: number[];
 };
+type StoryItem = { id: string; name: string; path: string };
 type DistilleryForm = {
   name: string; name_i18n: I18nString; image_url: string | null; logo_url: string | null;
   card_logo_url: string | null; latitude: string; longitude: string; show_on_map: boolean; region: string;
@@ -89,7 +92,7 @@ function toI18n(translations: I18nResponse | undefined, fallback: string | null 
 const emptyEvent = (): EventForm => ({
   title: '', title_i18n: emptyI18n(), date: '', location: null, latitude: null, longitude: null, description: '',
   description_i18n: emptyI18n(), price: 0, samples_price: null, image_url_left: null,
-  image_url: null, image_url_right: null, distillery_id: null,
+  image_url: null, image_url_right: null, media_url: null, distillery_id: null,
   has_samples: false, show_participants: true, bottle_ids: [],
 });
 const emptyDistillery = (): DistilleryForm => ({
@@ -111,7 +114,7 @@ function eventFormFromItem(item: EventItem): EventForm {
     date: item.date, location: item.location ?? null, latitude: item.latitude, longitude: item.longitude, description: item.description,
     description_i18n: toI18n(item.description_i18n, item.description), price: item.price,
     samples_price: item.samples_price, image_url_left: item.image_url_left,
-    image_url: item.image_url, image_url_right: item.image_url_right, distillery_id: item.distillery_id,
+    image_url: item.image_url, image_url_right: item.image_url_right, media_url: item.media_url ?? null, distillery_id: item.distillery_id,
     has_samples: item.has_samples,
     show_participants: item.show_participants,
     bottle_ids: item.bottles?.map((bottle) => bottle.id) ?? [],
@@ -262,6 +265,8 @@ export function AdminTab({ onPresentationBroadcastStarted }: {
   const [backgrounds, setBackgrounds] = useState<BottleBackground[]>([]);
   const [bottles, setBottles] = useState<Bottle[]>([]);
   const [eventForm, setEventForm] = useState<EventForm>(emptyEvent);
+  const [stories, setStories] = useState<StoryItem[]>([]);
+  const [storyBusy, setStoryBusy] = useState(false);
   const [distilleryForm, setDistilleryForm] = useState<DistilleryForm>(emptyDistillery);
   const [tastingTagForm, setTastingTagForm] = useState<TastingTagForm>(emptyTastingTag);
   const [catalogBottleForm, setCatalogBottleForm] = useState<BottleForm>(emptyBottle);
@@ -333,15 +338,57 @@ export function AdminTab({ onPresentationBroadcastStarted }: {
   const resetCatalogBottle = () => { setEditingCatalogBottleId(null); setCatalogDistilleryId(null); setCatalogBottleForm(emptyBottle()); };
   const resetTabBottle = () => { setEditingTabBottleId(null); setTabBottleForm(emptyBottle()); };
 
+  const loadStories = useCallback(async () => {
+    try {
+      const response = await fetch(`${API_URL}/api/admin/stories`, { headers: telegramAuthHeaders(initDataRaw) });
+      if (response.ok) setStories(await response.json() as StoryItem[]);
+    } catch { /* the story list is optional; uploads still work */ }
+  }, [initDataRaw]);
+  useEffect(() => { void loadStories(); }, [loadStories]);
+
+  const uploadStory = async (file: File | undefined, input: HTMLInputElement) => {
+    if (!file) return;
+    setStoryBusy(true);
+    try {
+      if (file.size > 2 * 1024 * 1024) throw new Error('HTML file is too large (max 2 MB).');
+      const html = await file.text();
+      const name = file.name.replace(/\.html?$/i, '') || 'Story';
+      const response = await fetch(`${API_URL}/api/admin/stories`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...telegramAuthHeaders(initDataRaw) }, body: JSON.stringify({ name, html }) });
+      if (!response.ok) throw new Error(await getError(response));
+      const created = await response.json() as StoryItem;
+      setStories((current) => [created, ...current]);
+      setEventForm((current) => ({ ...current, media_url: `${API_URL}${created.path}` }));
+      setMessage(`Story "${created.name}" uploaded and selected.`);
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not upload story.'); } finally { setStoryBusy(false); input.value = ''; }
+  };
+  const deleteStory = async (story: StoryItem) => {
+    if (!window.confirm(`Delete story "${story.name}"?`)) return;
+    try {
+      const response = await fetch(`${API_URL}/api/admin/stories/${story.id}`, { method: 'DELETE', headers: telegramAuthHeaders(initDataRaw) });
+      if (!response.ok) throw new Error(await getError(response));
+      setStories((current) => current.filter((item) => item.id !== story.id));
+      setEventForm((current) => current.media_url === `${API_URL}${story.path}` ? { ...current, media_url: null } : current);
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not delete story.'); }
+  };
+
   const saveEvent = async (event: FormEvent) => {
     event.preventDefault();
-    if (!eventForm.title.trim()) {
+    const mediaUrl = eventForm.media_url?.trim() || null;
+    if (!mediaUrl && !eventForm.title.trim()) {
       setMessage('English title is required.');
       return;
     }
     const editing = editingEventId !== null;
     try {
-      const response = await fetch(editing ? `${API_URL}/api/events/${editingEventId}` : `${API_URL}/api/events`, { method: editing ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json', ...telegramAuthHeaders(initDataRaw) }, body: JSON.stringify(eventForm) });
+      // A story/media card shows only the media and the date; title and price are filled in automatically.
+      const storyTitle = mediaUrl ? (eventForm.title.trim() || stories.find((story) => mediaUrl === `${API_URL}${story.path}`)?.name || storyLabel(mediaUrl)) : '';
+      const payload = mediaUrl
+        ? {
+          ...eventForm, media_url: mediaUrl, bottle_ids: [], has_samples: false, price: 0, samples_price: null,
+          title: storyTitle, title_i18n: eventForm.title.trim() ? eventForm.title_i18n : { en: storyTitle, ru: storyTitle, uk: storyTitle },
+        }
+        : { ...eventForm, media_url: null };
+      const response = await fetch(editing ? `${API_URL}/api/events/${editingEventId}` : `${API_URL}/api/events`, { method: editing ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json', ...telegramAuthHeaders(initDataRaw) }, body: JSON.stringify(payload) });
       if (!response.ok) throw new Error(await getError(response));
       clearEventsCache();
       await queryClient.invalidateQueries({ queryKey: ['events'] });
@@ -475,6 +522,10 @@ export function AdminTab({ onPresentationBroadcastStarted }: {
     }
   };
 
+  const isStoryForm = Boolean(eventForm.media_url?.trim());
+  const selectedUploadedStory = stories.find((story) => eventForm.media_url === `${API_URL}${story.path}`) ?? null;
+  const selectedStoryUrl = selectedUploadedStory || STORY_PRESETS.some((preset) => preset.url === eventForm.media_url) ? eventForm.media_url ?? '' : '';
+
   return <div style={pageStyle}>
     {message && <p style={messageStyle}>{message}</p>}
     <Accordion title={t('presentation.manage')}>
@@ -484,8 +535,21 @@ export function AdminTab({ onPresentationBroadcastStarted }: {
     </Accordion>
     <Accordion title="📅 Manage Events">
       <form onSubmit={saveEvent} style={formStyle}>
-        <I18nTextEditor label="Title" required translations={eventForm.title_i18n} onChange={(title_i18n) => setEventForm({ ...eventForm, title: title_i18n.en, title_i18n })} />
+        <fieldset style={{ ...fieldGroupStyle, border: 0, margin: 0, padding: 0 }}>
+          <legend style={fieldLabelStyle}>Story / media (optional)</legend>
+          <input accept=".html,.htm,text/html" aria-label="Upload story HTML file" disabled={storyBusy} style={inputStyle} type="file" onChange={(event) => void uploadStory(event.target.files?.[0], event.target)} />
+          <select aria-label="Story" style={inputStyle} value={selectedStoryUrl} onChange={(event) => setEventForm({ ...eventForm, media_url: event.target.value || null })}>
+            <option value="">No story — regular event</option>
+            {stories.map((story) => <option key={story.id} value={`${API_URL}${story.path}`}>{story.name}</option>)}
+            {STORY_PRESETS.map((preset) => <option key={preset.url} value={preset.url}>{preset.label}</option>)}
+          </select>
+          {selectedUploadedStory && <button style={dangerButtonStyle} type="button" onClick={() => void deleteStory(selectedUploadedStory)}>Delete uploaded story</button>}
+          <input aria-label="Story or media URL" placeholder="…or https:// link to a video (.mp4/.webm), GIF or HTML page" style={inputStyle} value={eventForm.media_url ?? ''} onChange={(event) => setEventForm({ ...eventForm, media_url: event.target.value || null })} />
+          {isStoryForm && <small style={{ color: '#9E9D9A' }}>Detected: {eventMediaKind(eventForm.media_url!.trim())}. The card shows only this media and the date.</small>}
+        </fieldset>
         <input required style={inputStyle} type="datetime-local" value={eventForm.date} onChange={(event) => setEventForm({ ...eventForm, date: event.target.value })} />
+        {!isStoryForm && <>
+        <I18nTextEditor label="Title" required translations={eventForm.title_i18n} onChange={(title_i18n) => setEventForm({ ...eventForm, title: title_i18n.en, title_i18n })} />
         <input aria-label="Event location" placeholder="Event location (optional)" style={inputStyle} value={eventForm.location ?? ''} onChange={(event) => setEventForm({ ...eventForm, location: event.target.value || null })} />
         <Suspense fallback={<span>Loading map...</span>}>
           <EventLocationPicker
@@ -553,6 +617,7 @@ export function AdminTab({ onPresentationBroadcastStarted }: {
         <input placeholder="Right Image URL" style={inputStyle} value={eventForm.image_url_right ?? ''} onChange={(event) => setEventForm({ ...eventForm, image_url_right: event.target.value || null })} />
         <label style={labelStyle}><input checked={eventForm.has_samples} type="checkbox" onChange={(event) => setEventForm({ ...eventForm, has_samples: event.target.checked })} /> Samples available</label>
         <label style={labelStyle}><input checked={eventForm.show_participants} type="checkbox" onChange={(event) => setEventForm({ ...eventForm, show_participants: event.target.checked })} /> Show participants / samples count badge</label>
+        </>}
         <div style={buttonRow}><button style={buttonStyle} type="submit">{editingEventId === null ? 'Create Event' : 'Save Changes'}</button>{editingEventId !== null && <button style={secondaryButtonStyle} type="button" onClick={resetEvent}>Cancel</button>}</div>
       </form>
       <div style={listStyle}>{events.map((item) => <div key={item.id} style={rowStyle}><span>{item.title}</span><span style={actionRow}><button aria-label="Copy event link" title="Copy event link" style={smallButtonStyle} type="button" onClick={() => void copyDeepLink('event', item.id)}>🔗</button><button aria-label="Edit event" title="Edit event" style={smallButtonStyle} type="button" onClick={() => { setEditingEventId(item.id); setEventForm(eventFormFromItem(item)); }}>✏️</button><button aria-label="Delete event" title="Delete event" style={dangerButtonStyle} type="button" onClick={() => setDeletion({ kind: 'event', item })}>🗑️</button></span></div>)}</div>

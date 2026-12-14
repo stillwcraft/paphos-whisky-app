@@ -8,6 +8,7 @@ import { localizedApiUrl } from '@/localization.ts';
 import { BottleTagChart } from '@/components/LazyBottleTagChart.tsx';
 import { BottleReviewOverlay } from '@/components/BottleReviewOverlay.tsx';
 import { normalizePaginatedResponse, paginatedUrl, type PaginatedResponse, useInfiniteScroll } from '@/pagination.ts';
+import { EventMediaCard } from '@/components/EventMediaCard.tsx';
 import { eventsCacheKey } from '@/eventsCache.ts';
 import { EVENT_DURATION_MS, getTimelineTargetIndex } from '@/helpers/eventTime.ts';
 
@@ -61,6 +62,7 @@ type EventSummary = {
   image_url_left: string | null;
   image_url: string | null;
   image_url_right: string | null;
+  media_url?: string | null;
   has_samples: boolean;
   show_participants: boolean;
   registered_count: number;
@@ -1224,7 +1226,9 @@ function LocalizedEventsTab({
             {events.map((event, index) => (
               <li key={event.id} data-event-id={event.id} data-event-index={firstIndex + index} className="snap-center snap-always">
                 {Math.abs(firstIndex + index - centerIndex) <= 2 ? (
-                  <EventGalleryCard
+                  event.media_url ? (
+                    <EventMediaCard mediaUrl={event.media_url} timelineRootRef={timelineRef} title={event.title} />
+                  ) : <EventGalleryCard
                     event={{ ...event, bottles: eventDetails[event.id]?.bottles }}
                     isFocused={focusedEventId === event.id}
                     onOpen={() => void openEventDetails(event.id)}

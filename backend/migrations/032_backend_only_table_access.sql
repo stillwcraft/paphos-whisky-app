@@ -8,7 +8,7 @@ DO $$
 DECLARE
     app_tables CONSTANT text[] := ARRAY[
         'articles', 'bottle_backgrounds', 'bottles', 'distilleries',
-        'event_bottles', 'events', 'infographics', 'registrations',
+        'event_bottles', 'event_stories', 'events', 'infographics', 'registrations',
         'tasting_tags', 'user_bottle_actions', 'user_review_tags', 'user_reviews',
         'social_profiles', 'social_media', 'social_friend_requests', 'social_blocks',
         'social_events', 'social_tags', 'social_cheers', 'social_join_requests',
